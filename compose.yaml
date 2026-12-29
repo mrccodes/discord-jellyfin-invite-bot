@@ -1,0 +1,34 @@
+services:
+  discord-invite-bot:
+    image: ghcr.io/mrccodes/discord-invite-bot:latest
+    container_name: discord-invite-bot
+    restart: unless-stopped
+    user: 568:568
+    environment:
+      - DISCORD_TOKEN=${DISCORD_TOKEN}
+      - GUILD_ID=${GUILD_ID}
+      - INVITES_CHANNEL_ID=${INVITES_CHANNEL_ID}
+      - ALLOWED_ROLE_IDS=${ALLOWED_ROLE_IDS}
+      - ADMIN_CHANNEL_ID=${ADMIN_CHANNEL_ID}
+      - WIZARR_URL=${WIZARR_URL}
+      - WIZARR_PUBLIC_URL=${WIZARR_PUBLIC_URL}
+      - WIZARR_API_KEY=${WIZARR_API_KEY}
+      - WIZARR_SERVER_IDS=${WIZARR_SERVER_IDS}
+      - WIZARR_LIBRARY_IDS=${WIZARR_LIBRARY_IDS}
+      - WIZARR_EXPIRES_DAYS=${WIZARR_EXPIRES_DAYS}
+      - WIZARR_DURATION=${WIZARR_DURATION}
+      - WIZARR_ALLOW_DOWNLOADS=${WIZARR_ALLOW_DOWNLOADS}
+      - WIZARR_ALLOW_LIVE_TV=${WIZARR_ALLOW_LIVE_TV}
+      - JELLYFIN_URL=${JELLYFIN_URL}
+      - JELLYFIN_API_KEY=${JELLYFIN_API_KEY}
+      - SEERR_URL=${SEERR_URL}
+      - SEERR_API_KEY=${SEERR_API_KEY}
+      - QUESTORR_URL=${QUESTORR_URL}
+      - QUESTORR_USERNAME=${QUESTORR_USERNAME}
+      - QUESTORR_PASSWORD=${QUESTORR_PASSWORD}
+      - POLL_INTERVAL=${POLL_INTERVAL}
+      - DATA_DIR=/data
+    volumes:
+      - /mnt/nvme-1/discord-invite-bot/bot.py:/app/bot.py:ro
+      - /mnt/nvme-1/discord-invite-bot/data:/data
+networks: {}

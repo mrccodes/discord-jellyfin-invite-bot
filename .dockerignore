@@ -1,0 +1,6 @@
+.env
+data/
+deps/
+__pycache__/
+*.pyc
+README.md

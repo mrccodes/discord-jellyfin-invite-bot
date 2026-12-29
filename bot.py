@@ -1,0 +1,717 @@
+#!/usr/bin/env python3
+"""
+discord-invite-bot
+
+/invite (in #invites) -> creates a single-use Wizarr invitation and DMs the link.
+
+When the invitation is used, a background poll notices and completes the chain:
+  1. Wizarr invitation `used_by` -> Jellyfin username
+  2. Jellyfin GET /Users        -> Jellyfin user id
+  3. Seerr POST /api/v1/user/import-from-jellyfin -> Seerr user (created or looked up)
+  4. Questorr POST /api/user-mappings -> Discord user <-> Seerr user mapping
+
+State lives in $DATA_DIR/state.json (one record per Discord user).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+import aiohttp
+import discord
+from discord import app_commands
+from discord.ext import commands, tasks
+
+log = logging.getLogger("invite-bot")
+
+# --------------------------------------------------------------------------
+# config (env vars)
+# --------------------------------------------------------------------------
+
+
+def _env(name: str, default: str = "") -> str:
+    return (os.environ.get(name) or default).strip()
+
+
+def _env_int(name: str, default: str = "0") -> int:
+    raw = _env(name, default)
+    try:
+        return int(raw)
+    except ValueError:
+        raise SystemExit(f"env {name} must be an integer, got {raw!r}")
+
+
+def _env_ints(name: str) -> list[int]:
+    out: list[int] = []
+    for part in _env(name).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            out.append(int(part))
+        except ValueError:
+            raise SystemExit(f"env {name} must be comma-separated integers, got {part!r}")
+    return out
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = _env(name).lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    raise SystemExit(f"env {name} must be a boolean, got {raw!r}")
+
+
+DISCORD_TOKEN = _env("DISCORD_TOKEN")
+GUILD_ID = _env_int("GUILD_ID") or None
+INVITES_CHANNEL_ID = _env_int("INVITES_CHANNEL_ID") or None
+ALLOWED_ROLE_IDS = set(_env_ints("ALLOWED_ROLE_IDS"))
+ADMIN_CHANNEL_ID = _env_int("ADMIN_CHANNEL_ID") or None
+
+WIZARR_URL = _env("WIZARR_URL").rstrip("/")
+WIZARR_PUBLIC_URL = _env("WIZARR_PUBLIC_URL").rstrip("/")
+WIZARR_API_KEY = _env("WIZARR_API_KEY")
+WIZARR_SERVER_IDS = _env_ints("WIZARR_SERVER_IDS")
+WIZARR_LIBRARY_IDS = _env_ints("WIZARR_LIBRARY_IDS")
+_raw_exp = _env("WIZARR_EXPIRES_DAYS", "1").lower()
+if _raw_exp in ("", "none", "null"):
+    WIZARR_EXPIRES_DAYS: Optional[int] = None
+else:
+    WIZARR_EXPIRES_DAYS = _env_int("WIZARR_EXPIRES_DAYS", "1")
+    if WIZARR_EXPIRES_DAYS not in (1, 7, 30):
+        raise SystemExit("WIZARR_EXPIRES_DAYS must be 1, 7, 30 or null")
+WIZARR_DURATION = _env("WIZARR_DURATION", "unlimited")
+WIZARR_ALLOW_DOWNLOADS = _env_bool("WIZARR_ALLOW_DOWNLOADS", False)
+WIZARR_ALLOW_LIVE_TV = _env_bool("WIZARR_ALLOW_LIVE_TV", False)
+
+JELLYFIN_URL = _env("JELLYFIN_URL").rstrip("/")
+JELLYFIN_API_KEY = _env("JELLYFIN_API_KEY")
+
+SEERR_URL = _env("SEERR_URL").rstrip("/")
+SEERR_API_URL = f"{SEERR_URL}/api/v1" if SEERR_URL else ""
+SEERR_API_KEY = _env("SEERR_API_KEY")
+
+QUESTORR_URL = _env("QUESTORR_URL").rstrip("/")
+QUESTORR_USERNAME = _env("QUESTORR_USERNAME")
+QUESTORR_PASSWORD = _env("QUESTORR_PASSWORD")
+
+POLL_INTERVAL = max(10, _env_int("POLL_INTERVAL", "30"))
+DATA_DIR = _env("DATA_DIR", "/data")
+STATE_PATH = os.path.join(DATA_DIR, "state.json")
+HTTP_TIMEOUT = aiohttp.ClientTimeout(total=20)
+
+_REQUIRED = {
+    "DISCORD_TOKEN": DISCORD_TOKEN,
+    "WIZARR_URL": WIZARR_URL,
+    "WIZARR_PUBLIC_URL": WIZARR_PUBLIC_URL,
+    "WIZARR_API_KEY": WIZARR_API_KEY,
+    "WIZARR_SERVER_IDS": WIZARR_SERVER_IDS,
+    "JELLYFIN_URL": JELLYFIN_URL,
+    "JELLYFIN_API_KEY": JELLYFIN_API_KEY,
+    "SEERR_URL": SEERR_URL,
+    "SEERR_API_KEY": SEERR_API_KEY,
+    "QUESTORR_URL": QUESTORR_URL,
+    "QUESTORR_USERNAME": QUESTORR_USERNAME,
+    "QUESTORR_PASSWORD": QUESTORR_PASSWORD,
+}
+
+# --------------------------------------------------------------------------
+# helpers
+# --------------------------------------------------------------------------
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class ApiError(RuntimeError):
+    pass
+
+
+async def http_json(
+    session: aiohttp.ClientSession,
+    method: str,
+    url: str,
+    *,
+    headers: Optional[dict[str, str]] = None,
+    payload: Optional[dict[str, Any]] = None,
+) -> Any:
+    try:
+        async with session.request(
+            method, url, headers=headers, json=payload, timeout=HTTP_TIMEOUT
+        ) as resp:
+            text = await resp.text()
+            if resp.status >= 400:
+                raise ApiError(f"{method} {url} -> HTTP {resp.status}: {text[:300]}")
+            if not text.strip():
+                return None
+            try:
+                return json.loads(text)
+            except json.JSONDecodeError:
+                return text
+    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        raise ApiError(f"{method} {url} -> {type(exc).__name__}: {exc}") from exc
+
+
+class State:
+    """Tiny JSON-file state store: {invites: {discord_user_id: record}}."""
+
+    def __init__(self, path: str) -> None:
+        self.path = Path(path)
+        self.invites: dict[str, dict] = {}
+        if self.path.exists():
+            try:
+                self.invites = json.loads(self.path.read_text("utf-8")).get("invites", {})
+            except Exception:
+                log.exception("could not read %s, starting fresh", path)
+                self.invites = {}
+
+    async def save(self) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"invites": self.invites}, indent=2), "utf-8")
+        os.replace(tmp, self.path)
+
+
+# --------------------------------------------------------------------------
+# Wizarr / Jellyfin / Seerr
+# --------------------------------------------------------------------------
+
+
+def full_invite_url(inv: dict) -> str:
+    url = inv.get("url") or (f"/j/{inv['code']}" if inv.get("code") else "")
+    if not url:
+        raise ApiError(f"invitation has neither url nor code: {inv}")
+    if url.startswith(("http://", "https://")):
+        return url
+    if not url.startswith("/"):
+        url = "/" + url
+    return WIZARR_PUBLIC_URL + url
+
+
+async def wizarr_create_invite(session: aiohttp.ClientSession, user: discord.abc.User) -> dict:
+    payload: dict[str, Any] = {
+        "server_ids": WIZARR_SERVER_IDS,
+        "expires_in_days": WIZARR_EXPIRES_DAYS,
+        "duration": WIZARR_DURATION,
+        "unlimited": False,
+        "label": f"discord:{user.id} ({user.name})"[:100],
+        "guest_name": (user.display_name or user.name)[:100],
+        "allow_downloads": WIZARR_ALLOW_DOWNLOADS,
+        "allow_live_tv": WIZARR_ALLOW_LIVE_TV,
+    }
+    if WIZARR_LIBRARY_IDS:
+        payload["library_ids"] = WIZARR_LIBRARY_IDS
+    data = await http_json(
+        session,
+        "POST",
+        f"{WIZARR_URL}/api/invitations",
+        headers={"X-API-Key": WIZARR_API_KEY},
+        payload=payload,
+    )
+    inv = data.get("invitation", data) if isinstance(data, dict) else data
+    if not isinstance(inv, dict) or not (inv.get("url") or inv.get("code")):
+        raise ApiError(f"unexpected Wizarr create response: {str(data)[:300]}")
+    return inv
+
+
+async def wizarr_list_invitations(session: aiohttp.ClientSession) -> list[dict]:
+    data = await http_json(
+        session, "GET", f"{WIZARR_URL}/api/invitations", headers={"X-API-Key": WIZARR_API_KEY}
+    )
+    if isinstance(data, dict):
+        return data.get("invitations") or []
+    return data or []
+
+
+async def wizarr_delete_invitation(session: aiohttp.ClientSession, invitation_id: Any) -> None:
+    if invitation_id is None:
+        return
+    await http_json(
+        session,
+        "DELETE",
+        f"{WIZARR_URL}/api/invitations/{invitation_id}",
+        headers={"X-API-Key": WIZARR_API_KEY},
+    )
+
+
+async def jellyfin_find_user(session: aiohttp.ClientSession, username: str) -> Optional[dict]:
+    users = await http_json(
+        session, "GET", f"{JELLYFIN_URL}/Users", headers={"X-Emby-Token": JELLYFIN_API_KEY}
+    )
+    if not isinstance(users, list):
+        raise ApiError(f"unexpected Jellyfin /Users response: {str(users)[:200]}")
+    target = username.casefold()
+    for user in users:
+        if str(user.get("Name") or "").casefold() == target:
+            return user
+    return None
+
+
+async def seerr_ensure_user(
+    session: aiohttp.ClientSession, jellyfin_user_id: str, username: str
+) -> Optional[dict]:
+    headers = {"X-Api-Key": SEERR_API_KEY}
+    data = await http_json(
+        session,
+        "POST",
+        f"{SEERR_API_URL}/user/import-from-jellyfin",
+        headers=headers,
+        payload={"jellyfinUserIds": [jellyfin_user_id]},
+    )
+    created: list = []
+    if isinstance(data, dict):
+        created = data.get("createdUsers") or []
+    elif isinstance(data, list):
+        created = data
+    if created:
+        return created[0]
+
+    # Already imported earlier: look the Seerr user up.
+    listing = await http_json(session, "GET", f"{SEERR_API_URL}/user?take=1000", headers=headers)
+    users = listing.get("results", []) if isinstance(listing, dict) else (listing or [])
+    jid = str(jellyfin_user_id)
+    for user in users:
+        if str(user.get("jellyfinUserId") or "") == jid:
+            return user
+    target = username.casefold()
+    for user in users:
+        if (
+            str(user.get("username") or "").casefold() == target
+            or str(user.get("displayName") or "").casefold() == target
+        ):
+            return user
+    return None
+
+
+class QuestorrClient:
+    """Questorr's dashboard API: cookie (JWT) auth, /api/user-mappings."""
+
+    def __init__(self, session: aiohttp.ClientSession) -> None:
+        self.session = session
+        self._cookie: Optional[str] = None
+
+    async def _login(self) -> None:
+        try:
+            async with self.session.post(
+                f"{QUESTORR_URL}/api/auth/login",
+                json={"username": QUESTORR_USERNAME, "password": QUESTORR_PASSWORD},
+                timeout=HTTP_TIMEOUT,
+            ) as resp:
+                text = await resp.text()
+                if resp.status != 200:
+                    raise ApiError(f"Questorr login -> HTTP {resp.status}: {text[:200]}")
+                cookie = resp.cookies.get("auth_token")
+                if cookie is None:
+                    raise ApiError("Questorr login returned no auth_token cookie")
+                self._cookie = cookie.value
+                log.info("Questorr: logged in")
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            raise ApiError(f"Questorr login -> {type(exc).__name__}: {exc}") from exc
+
+    async def upsert_mapping(self, mapping: dict) -> None:
+        for attempt in (0, 1):
+            if not self._cookie:
+                await self._login()
+            try:
+                async with self.session.post(
+                    f"{QUESTORR_URL}/api/user-mappings",
+                    json=mapping,
+                    headers={"Cookie": f"auth_token={self._cookie}"},
+                    timeout=HTTP_TIMEOUT,
+                ) as resp:
+                    text = await resp.text()
+                    if resp.status in (401, 403) and attempt == 0:
+                        self._cookie = None  # token expired/revoked -> re-login once
+                        continue
+                    if resp.status != 200:
+                        raise ApiError(
+                            f"Questorr POST /api/user-mappings -> HTTP {resp.status}: {text[:300]}"
+                        )
+                    try:
+                        body = json.loads(text) if text.strip() else {}
+                    except json.JSONDecodeError:
+                        body = {}
+                    if not body.get("success"):
+                        raise ApiError(f"Questorr rejected mapping: {text[:300]}")
+                    return
+            except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                raise ApiError(
+                    f"Questorr POST /api/user-mappings -> {type(exc).__name__}: {exc}"
+                ) from exc
+        raise ApiError("Questorr mapping failed: still unauthorized after re-login")
+
+
+# --------------------------------------------------------------------------
+# bot
+# --------------------------------------------------------------------------
+
+
+def invite_dm_text(user: discord.abc.User, url: str) -> str:
+    if WIZARR_EXPIRES_DAYS:
+        expiry = f"This link is single-use and expires in {WIZARR_EXPIRES_DAYS} day(s)."
+    else:
+        expiry = "This link is single-use."
+    return (
+        f"Hi {user.display_name}! Here is your personal invite link:\n\n{url}\n\n"
+        f"{expiry} Open it to create your media server account — the wizard walks you "
+        f"through the rest (apps, requests, Discord)."
+    )
+
+
+class InviteBot(commands.Bot):
+    def __init__(self) -> None:
+        intents = discord.Intents(guilds=True)
+        super().__init__(
+            command_prefix="!",
+            intents=intents,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        self.session: Optional[aiohttp.ClientSession] = None
+        self.state: Optional[State] = None
+        self.questorr: Optional[QuestorrClient] = None
+
+    async def setup_hook(self) -> None:
+        Path(DATA_DIR).mkdir(parents=True, exist_ok=True)
+        self.session = aiohttp.ClientSession()
+        self.state = State(STATE_PATH)
+        self.questorr = QuestorrClient(self.session)
+        await self.add_cog(InviteCog(self))
+
+        if GUILD_ID:
+            guild = discord.Object(id=GUILD_ID)
+            self.tree.copy_global_to(guild=guild)
+            await self.tree.sync(guild=guild)
+            log.info("slash commands synced to guild %s", GUILD_ID)
+        else:
+            await self.tree.sync()
+            log.info("slash commands synced globally (may take up to an hour)")
+
+    async def on_ready(self) -> None:
+        log.info("logged in as %s (id=%s)", self.user, self.user.id if self.user else "?")
+
+    async def close(self) -> None:
+        try:
+            await super().close()
+        finally:
+            if self.session is not None:
+                await self.session.close()
+
+
+class InviteCog(commands.Cog):
+    def __init__(self, bot: InviteBot) -> None:
+        self.bot = bot
+
+    async def cog_load(self) -> None:
+        self.poll_invitations.start()
+
+    async def cog_unload(self) -> None:
+        self.poll_invitations.cancel()
+
+    # ---- notifications ----
+
+    async def notify_admin(self, text: str) -> None:
+        if not ADMIN_CHANNEL_ID:
+            return
+        try:
+            channel = self.bot.get_channel(ADMIN_CHANNEL_ID) or await self.bot.fetch_channel(
+                ADMIN_CHANNEL_ID
+            )
+            await channel.send(text[:1900])
+        except Exception:
+            log.exception("could not post to admin channel %s", ADMIN_CHANNEL_ID)
+
+    async def send_dm(self, user: discord.abc.User, text: str) -> bool:
+        try:
+            await user.send(text)
+            return True
+        except discord.Forbidden:
+            return False
+        except discord.HTTPException:
+            log.exception("DM to %s failed", getattr(user, "id", "?"))
+            return False
+
+    # ---- /invite ----
+
+    @app_commands.command(
+        name="invite", description="Get a personal invite link for the media server (sent via DM)"
+    )
+    @app_commands.guild_only()
+    async def invite(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        assert self.bot.session and self.bot.state and self.bot.questorr
+        session, state = self.bot.session, self.bot.state
+
+        if INVITES_CHANNEL_ID and interaction.channel_id != INVITES_CHANNEL_ID:
+            await interaction.followup.send(
+                f"Please use `/invite` in <#{INVITES_CHANNEL_ID}>.", ephemeral=True
+            )
+            return
+
+        if ALLOWED_ROLE_IDS:
+            roles = {r.id for r in getattr(interaction.user, "roles", [])}
+            if not (roles & ALLOWED_ROLE_IDS):
+                await interaction.followup.send(
+                    "You don't have the role required to request an invite.", ephemeral=True
+                )
+                return
+
+        uid = str(interaction.user.id)
+        rec = state.invites.get(uid)
+
+        if rec and rec.get("status") == "mapped":
+            await interaction.followup.send(
+                "You're already set up and linked to Seerr. If you need your invite "
+                "or login link again, ask an admin.",
+                ephemeral=True,
+            )
+            return
+
+        if rec and rec.get("status") == "used":
+            await interaction.followup.send(
+                "Your invite was already used — I'm still finishing the account link. "
+                "You'll get a DM when it's ready.",
+                ephemeral=True,
+            )
+            return
+
+        if rec and rec.get("status") == "pending" and rec.get("invite_id") is not None:
+            inv = await self._get_wizarr_invitation(rec)
+            if inv is not None:
+                st = inv.get("status")
+                if st == "pending":
+                    rec["invite_url"] = full_invite_url(inv)
+                    await state.save()
+                    if await self.send_dm(
+                        interaction.user, invite_dm_text(interaction.user, rec["invite_url"])
+                    ):
+                        await interaction.followup.send(
+                            "I re-sent your invite link via DM.", ephemeral=True
+                        )
+                    else:
+                        await interaction.followup.send(
+                            "I couldn't DM you — enable DMs from server members and try again.",
+                            ephemeral=True,
+                        )
+                    return
+                if st == "used":
+                    rec["status"] = "used"
+                    rec["used_by"] = inv.get("used_by")
+                    await state.save()
+                    await interaction.followup.send(
+                        "You already used your invite — finishing the account link now. "
+                        "You'll get a DM when it's ready.",
+                        ephemeral=True,
+                    )
+                    return
+                # expired or unknown -> fall through and issue a fresh invite
+
+        try:
+            inv = await wizarr_create_invite(session, interaction.user)
+            url = full_invite_url(inv)
+        except ApiError as exc:
+            log.error("Wizarr invite creation failed: %s", exc)
+            await self.notify_admin(
+                f"⚠️ `/invite` for <@{interaction.user.id}> failed at Wizarr: {exc}"
+            )
+            await interaction.followup.send(
+                "Couldn't create an invite right now — an admin has been notified.",
+                ephemeral=True,
+            )
+            return
+
+        if not await self.send_dm(interaction.user, invite_dm_text(interaction.user, url)):
+            try:
+                await wizarr_delete_invitation(session, inv.get("id"))
+            except Exception:
+                log.warning("could not clean up unused invitation %s", inv.get("id"))
+            await interaction.followup.send(
+                "I couldn't DM you — enable DMs from this server and run `/invite` again.",
+                ephemeral=True,
+            )
+            return
+
+        state.invites[uid] = {
+            "discord_user_id": uid,
+            "discord_username": interaction.user.name,
+            "discord_display_name": interaction.user.display_name,
+            "invite_id": inv.get("id"),
+            "invite_code": inv.get("code"),
+            "invite_url": url,
+            "status": "pending",
+            "created_at": now_iso(),
+            "used_by": None,
+            "jellyfin_user_id": None,
+            "seerr_user_id": None,
+            "mapped_at": None,
+            "error": None,
+            "error_count": 0,
+            "admin_notified": False,
+        }
+        await state.save()
+        log.info("created invite %s for discord user %s (%s)", inv.get("id"), uid, interaction.user.name)
+        await interaction.followup.send(
+            "Sent! Check your DMs for your personal invite link.", ephemeral=True
+        )
+
+    async def _get_wizarr_invitation(self, rec: dict) -> Optional[dict]:
+        try:
+            invitations = await wizarr_list_invitations(self.bot.session)
+        except ApiError as exc:
+            log.warning("could not list Wizarr invitations: %s", exc)
+            return None
+        for inv in invitations:
+            if rec.get("invite_id") is not None and inv.get("id") == rec["invite_id"]:
+                return inv
+        for inv in invitations:
+            if rec.get("invite_code") and inv.get("code") == rec["invite_code"]:
+                return inv
+        return None
+
+    # ---- poll: used invites -> Seerr user -> Questorr mapping ----
+
+    @tasks.loop(seconds=POLL_INTERVAL)
+    async def poll_invitations(self) -> None:
+        assert self.bot.session and self.bot.state
+        state = self.bot.state
+        pending = [r for r in state.invites.values() if r.get("status") in ("pending", "used")]
+        if not pending:
+            return
+        try:
+            invitations = await wizarr_list_invitations(self.bot.session)
+        except ApiError as exc:
+            log.warning("poll: Wizarr list failed: %s", exc)
+            return
+
+        by_id = {i.get("id"): i for i in invitations}
+        by_code = {i.get("code"): i for i in invitations if i.get("code")}
+
+        for rec in pending:
+            inv = by_id.get(rec.get("invite_id")) or by_code.get(rec.get("invite_code"))
+            if inv is None:
+                continue
+            status = inv.get("status")
+            if rec.get("status") == "pending":
+                if status == "expired":
+                    rec["status"] = "expired"
+                    await state.save()
+                    continue
+                if status != "used":
+                    continue
+                rec["status"] = "used"
+                rec["used_by"] = inv.get("used_by")
+                await state.save()
+                log.info(
+                    "invite %s used by %r (discord %s)",
+                    rec.get("invite_id"),
+                    inv.get("used_by"),
+                    rec.get("discord_username"),
+                )
+            if rec.get("status") == "used":
+                used_by = inv.get("used_by") or rec.get("used_by")
+                if not used_by:
+                    continue  # wait until Wizarr reports who used it
+                await self._provision(rec, used_by)
+
+    @poll_invitations.before_loop
+    async def _before_poll(self) -> None:
+        await self.bot.wait_until_ready()
+
+    async def _provision(self, rec: dict, used_by: str) -> None:
+        assert self.bot.session and self.bot.state and self.bot.questorr
+        session, state, questorr = self.bot.session, self.bot.state, self.bot.questorr
+        try:
+            jf = await jellyfin_find_user(session, used_by)
+            if not jf:
+                raise ApiError(f"Jellyfin user {used_by!r} not found")
+            jf_id = str(jf.get("Id"))
+            seerr_user = await seerr_ensure_user(session, jf_id, used_by)
+            if not seerr_user:
+                raise ApiError(f"Seerr user for {used_by!r} not found after import")
+            mapping = {
+                "discordUserId": rec["discord_user_id"],
+                "seerrUserId": str(seerr_user["id"]),
+                "discordUsername": rec.get("discord_username") or None,
+                "discordDisplayName": rec.get("discord_display_name") or None,
+                "seerrUsername": seerr_user.get("username") or used_by,
+                "seerrDisplayName": seerr_user.get("displayName") or used_by,
+            }
+            await questorr.upsert_mapping(mapping)
+        except Exception as exc:  # noqa: BLE001 - keep polling on any failure
+            rec["error"] = f"{type(exc).__name__}: {exc}"
+            rec["error_count"] = int(rec.get("error_count") or 0) + 1
+            log.warning(
+                "provision failed for %s (jellyfin %r), attempt %s: %s",
+                rec.get("discord_username"),
+                used_by,
+                rec["error_count"],
+                exc,
+            )
+            if rec["error_count"] >= 3 and not rec.get("admin_notified"):
+                rec["admin_notified"] = True
+                await self.notify_admin(
+                    f"⚠️ Linking failed {rec['error_count']}x for <@{rec['discord_user_id']}> "
+                    f"(Jellyfin user `{used_by}`): {rec['error']}"
+                )
+            await state.save()
+            return
+
+        rec.update(
+            status="mapped",
+            used_by=used_by,
+            jellyfin_user_id=jf_id,
+            seerr_user_id=str(seerr_user["id"]),
+            mapped_at=now_iso(),
+            error=None,
+            error_count=0,
+        )
+        await state.save()
+        log.info(
+            "mapped discord %s (%s) -> seerr %s (jellyfin %s / %s)",
+            rec["discord_user_id"],
+            rec.get("discord_username"),
+            seerr_user["id"],
+            used_by,
+            jf_id,
+        )
+        await self._notify_mapped(rec)
+
+    async def _notify_mapped(self, rec: dict) -> None:
+        try:
+            user = self.bot.get_user(int(rec["discord_user_id"])) or await self.bot.fetch_user(
+                int(rec["discord_user_id"])
+            )
+            await user.send(
+                "You're all set! Your Discord account is now linked to Seerr, so anything "
+                "you request from Discord shows up under your account."
+            )
+        except Exception:
+            log.info("could not DM %s about completed mapping", rec.get("discord_user_id"))
+        await self.notify_admin(
+            f"✅ Mapped <@{rec['discord_user_id']}> (`{rec.get('discord_username')}`) -> "
+            f"Seerr user `{rec.get('seerr_user_id')}` (Jellyfin `{rec.get('used_by')}`)"
+        )
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    missing = [name for name, value in _REQUIRED.items() if not value]
+    if missing:
+        raise SystemExit("missing required env: " + ", ".join(missing))
+    bot = InviteBot()
+    bot.run(DISCORD_TOKEN, log_handler=None)
+
+
+if __name__ == "__main__":
+    main()
