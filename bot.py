@@ -20,6 +20,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -243,6 +244,33 @@ async def wizarr_list_invitations(session: aiohttp.ClientSession) -> list[dict]:
     return data or []
 
 
+_USED_BY_OBJ_RE = re.compile(r"^<User (\d+)>$")
+
+
+async def wizarr_resolve_used_by(session: aiohttp.ClientSession, used_by: str) -> str:
+    """Return the Jellyfin username for a Wizarr invitation's `used_by` value.
+
+    Wizarr's API currently serialises `used_by` as the string form of its ORM User
+    object (e.g. "<User 6>") instead of the username; resolve that id through
+    GET /api/users. A plain username is returned unchanged.
+    """
+    raw = (used_by or "").strip()
+    match = _USED_BY_OBJ_RE.match(raw)
+    if not match:
+        return raw
+    user_id = int(match.group(1))
+    data = await http_json(
+        session, "GET", f"{WIZARR_URL}/api/users", headers={"X-API-Key": WIZARR_API_KEY}
+    )
+    users = data.get("users") if isinstance(data, dict) else data
+    for user in users or []:
+        if user.get("id") == user_id and user.get("username"):
+            return str(user["username"])
+    raise ApiError(
+        f"Wizarr used_by points at <User {user_id}> but GET /api/users has no such user"
+    )
+
+
 async def wizarr_delete_invitation(session: aiohttp.ClientSession, invitation_id: Any) -> None:
     if invitation_id is None:
         return
@@ -255,8 +283,13 @@ async def wizarr_delete_invitation(session: aiohttp.ClientSession, invitation_id
 
 
 async def jellyfin_find_user(session: aiohttp.ClientSession, username: str) -> Optional[dict]:
+    # Jellyfin 10.11+ / 12 rejects the legacy X-Emby-Token header (401); the
+    # MediaBrowser Authorization scheme works on both 10.x and 12.x.
     users = await http_json(
-        session, "GET", f"{JELLYFIN_URL}/Users", headers={"X-Emby-Token": JELLYFIN_API_KEY}
+        session,
+        "GET",
+        f"{JELLYFIN_URL}/Users",
+        headers={"Authorization": f'MediaBrowser Token="{JELLYFIN_API_KEY}"'},
     )
     if not isinstance(users, list):
         raise ApiError(f"unexpected Jellyfin /Users response: {str(users)[:200]}")
@@ -706,6 +739,7 @@ class InviteCog(commands.Cog):
         assert self.bot.session and self.bot.state and self.bot.questorr
         session, state, questorr = self.bot.session, self.bot.state, self.bot.questorr
         try:
+            used_by = await wizarr_resolve_used_by(session, used_by)
             jf = await jellyfin_find_user(session, used_by)
             if not jf:
                 raise ApiError(f"Jellyfin user {used_by!r} not found")

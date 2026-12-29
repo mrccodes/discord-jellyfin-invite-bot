@@ -159,6 +159,11 @@ State is a single JSON file, `$DATA_DIR/state.json`, one record per Discord user
   update changes them, mapping fails — `state.json` keeps retrying and the admin channel is
   alerted. Pin your Questorr image tag.
 - Seerr's import payload field is `jellyfinUserIds` (not `jellyfinIds`, a known docs typo).
+- Jellyfin is queried with `Authorization: MediaBrowser Token="<api key>"`; the legacy
+  `X-Emby-Token` header returns 401 on Jellyfin 10.11+ / 12.
+- Wizarr's invitation API currently returns `used_by` as the ORM repr (`"<User 6>"`) instead
+  of the username; the bot resolves the numeric id via `GET /api/users` before looking the
+  user up in Jellyfin. A plain username in `used_by` is used as-is.
 - Wizarr's invitation `url` from the API is a path (`/j/<code>`), so the bot prefixes
   `WIZARR_PUBLIC_URL`.
 - Deleting `state.json` makes the bot forget existing invite/mapping tracking; mappings
