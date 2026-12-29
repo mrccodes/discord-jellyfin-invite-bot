@@ -128,6 +128,13 @@ Required env vars that are missing abort the bot at startup with a list of what'
 - **Questorr**: the bot logs in with the single dashboard admin account and caches the
   7-day cookie, re-logging in on 401/403.
 
+## Commands
+
+| Command | Who | What |
+| --- | --- | --- |
+| `/invite` | members (in `INVITES_CHANNEL_ID` if set, with `ALLOWED_ROLE_IDS` if set) | Creates a single-use Wizarr invite and DMs the link |
+| `/link-existing member seerr_user` | admins (Discord default: Manage Server; adjust in Server Settings → Integrations) | Links a Discord member to an **existing** Seerr user without an invite: matches `seerr_user` by numeric Seerr id or exact (case-insensitive) Seerr username / display name / email via Questorr's `/api/seerr-users`, writes the Questorr mapping, marks the record `mapped` (`source: "manual"`), deletes any unused pending Wizarr invite, hides the invites channel, DMs the member and notes it in the admin channel. No-op for bots / members outside the guild. |
+
 ## Behaviour
 
 - **One active invite per Discord user**: running `/invite` again re-DMs the same pending
@@ -147,7 +154,8 @@ Required env vars that are missing abort the bot at startup with a list of what'
   still-pending invite is re-sent rather than duplicated. If the new member has DMs closed,
   the invite is cleaned up and the admin channel gets a note that they can run `/invite`
   once DMs are open. The `/invite` channel/role restrictions don't apply to auto-invites.
-- Records carry `source: "command" | "auto"` in `state.json`.
+- Records carry `source: "command" | "auto" | "manual"` in `state.json`.
+- **Existing users without needing an invite**: use `/link-existing` (see Commands) — it skips Wizarr entirely, only needs the Seerr account to already exist (they log into Seerr once, or the admin imported them).
 - **Hiding the invite channel**: after the mapping succeeds the bot adds a member-specific
   channel permission overwrite denying `View Channel` on `INVITES_CHANNEL_ID` (so no webhook
   or manual step is needed — it's a normal Discord REST call). It requires the bot to have

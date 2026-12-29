@@ -339,8 +339,26 @@ async def seerr_ensure_user(
     return None
 
 
+def match_seerr_users(users: list[dict], query: str) -> list[dict]:
+    """Match a Seerr user by numeric id, or exact (case-insensitive) username/displayName/email."""
+    q = (query or "").strip().casefold()
+    if not q:
+        return []
+    by_id = [u for u in users if q == str(u.get("id", "")).strip().casefold()]
+    if by_id:
+        return by_id
+    return [
+        u
+        for u in users
+        if any(
+            q == str(u.get(field) or "").strip().casefold()
+            for field in ("username", "displayName", "email")
+        )
+    ]
+
+
 class QuestorrClient:
-    """Questorr's dashboard API: cookie (JWT) auth, /api/user-mappings."""
+    """Questorr's dashboard API: cookie (JWT) auth, /api/seerr-users, /api/user-mappings."""
 
     def __init__(self, session: aiohttp.ClientSession) -> None:
         self.session = session
@@ -363,6 +381,39 @@ class QuestorrClient:
                 log.info("Questorr: logged in")
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
             raise ApiError(f"Questorr login -> {type(exc).__name__}: {exc}") from exc
+
+    async def _get(self, path: str) -> Any:
+        for attempt in (0, 1):
+            if not self._cookie:
+                await self._login()
+            try:
+                async with self.session.get(
+                    f"{QUESTORR_URL}{path}",
+                    headers={"Cookie": f"auth_token={self._cookie}"},
+                    timeout=HTTP_TIMEOUT,
+                ) as resp:
+                    text = await resp.text()
+                    if resp.status in (401, 403) and attempt == 0:
+                        self._cookie = None
+                        continue
+                    if resp.status != 200:
+                        raise ApiError(f"Questorr GET {path} -> HTTP {resp.status}: {text[:300]}")
+                    try:
+                        return json.loads(text) if text.strip() else None
+                    except json.JSONDecodeError:
+                        raise ApiError(f"Questorr GET {path} -> non-JSON response")
+            except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                raise ApiError(f"Questorr GET {path} -> {type(exc).__name__}: {exc}") from exc
+        raise ApiError("Questorr request failed: still unauthorized after re-login")
+
+    async def seerr_users(self) -> list[dict]:
+        data = await self._get("/api/seerr-users")
+        if not isinstance(data, dict) or not data.get("success"):
+            raise ApiError(f"Questorr /api/seerr-users -> unexpected response: {str(data)[:200]}")
+        users = data.get("users") or []
+        if not isinstance(users, list):
+            raise ApiError("Questorr /api/seerr-users -> 'users' is not a list")
+        return users
 
     async def upsert_mapping(self, mapping: dict) -> None:
         for attempt in (0, 1):
@@ -738,6 +789,131 @@ class InviteCog(commands.Cog):
             await self.notify_admin(
                 f"⚠️ Auto-invite for new member <@{member.id}> (`{member.name}`) failed: {exc}"
             )
+
+    # ---- /link-existing (admin) ----
+
+    @app_commands.command(
+        name="link-existing",
+        description="Link a Discord member to an existing Seerr user without an invite (admin only)",
+    )
+    @app_commands.describe(
+        member="Discord member to link",
+        seerr_user="Seerr username, display name, email, or numeric user id",
+    )
+    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.guild_only()
+    async def link_existing(
+        self, interaction: discord.Interaction, member: discord.Member, seerr_user: str
+    ) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        assert self.bot.session and self.bot.state and self.bot.questorr
+        session, state, questorr = self.bot.session, self.bot.state, self.bot.questorr
+
+        if member.bot:
+            await interaction.followup.send("That's a bot account.", ephemeral=True)
+            return
+        if GUILD_ID and member.guild.id != GUILD_ID:
+            await interaction.followup.send("That member is not in this server.", ephemeral=True)
+            return
+
+        try:
+            users = await questorr.seerr_users()
+        except ApiError as exc:
+            log.error("link-existing: could not list Seerr users: %s", exc)
+            await interaction.followup.send(
+                f"Could not read Seerr users from Questorr: {exc}", ephemeral=True
+            )
+            return
+
+        matches = match_seerr_users(users, seerr_user)
+        if not matches:
+            await interaction.followup.send(
+                f"No Seerr user matches `{seerr_user}`. Try their exact Seerr username, email "
+                "or numeric id — if they don't have a Seerr account yet, they need to log into "
+                "Seerr once first.",
+                ephemeral=True,
+            )
+            return
+        if len(matches) > 1:
+            listing = ", ".join(
+                f"{m.get('displayName') or m.get('username')} (#{m.get('id')})" for m in matches[:8]
+            )
+            await interaction.followup.send(
+                f"Multiple Seerr users match `{seerr_user}`: {listing}. Re-run with the numeric id.",
+                ephemeral=True,
+            )
+            return
+        su = matches[0]
+
+        try:
+            await questorr.upsert_mapping(
+                {
+                    "discordUserId": str(member.id),
+                    "seerrUserId": str(su["id"]),
+                    "discordUsername": member.name,
+                    "discordDisplayName": member.display_name,
+                    "seerrUsername": su.get("username") or None,
+                    "seerrDisplayName": su.get("displayName") or su.get("username") or None,
+                }
+            )
+        except ApiError as exc:
+            log.error("link-existing: Questorr rejected mapping: %s", exc)
+            await interaction.followup.send(f"Questorr rejected the mapping: {exc}", ephemeral=True)
+            return
+
+        uid = str(member.id)
+        rec = state.invites.get(uid) or {
+            "discord_user_id": uid,
+            "created_at": now_iso(),
+            "used_by": None,
+            "jellyfin_user_id": None,
+            "error": None,
+            "error_count": 0,
+            "admin_notified": False,
+            "channel_hidden": None,
+        }
+        # drop an unused pending Wizarr invite for this user, if one exists
+        if rec.get("status") == "pending" and rec.get("invite_id") is not None:
+            try:
+                await wizarr_delete_invitation(session, rec["invite_id"])
+            except Exception:
+                log.warning("link-existing: could not delete pending invitation %s", rec.get("invite_id"))
+        rec.update(
+            {
+                "discord_user_id": uid,
+                "discord_username": member.name,
+                "discord_display_name": member.display_name,
+                "status": "mapped",
+                "source": "manual",
+                "seerr_user_id": str(su["id"]),
+                "mapped_at": now_iso(),
+                "error": None,
+                "error_count": 0,
+                "admin_notified": False,
+            }
+        )
+        state.invites[uid] = rec
+        await self._hide_invite_channel(rec)
+        await state.save()
+        log.info(
+            "manually linked discord %s (%s) -> seerr %s (%s) by %s",
+            uid, member.name, su["id"], su.get("username") or su.get("displayName"), interaction.user,
+        )
+        await self.send_dm(
+            member,
+            "You're all set! Your Discord account is now linked to Seerr, so anything you "
+            "request from Discord shows up under your account.",
+        )
+        await self.notify_admin(
+            f"🔗 Manually linked <@{uid}> (`{member.name}`) → Seerr user "
+            f"`{su.get('username') or su.get('displayName')}` (#{su['id']}) by {interaction.user}"
+        )
+        msg = f"Linked {member.mention} to Seerr user **{su.get('displayName') or su.get('username')}** (#{su['id']})."
+        if rec.get("channel_hidden") is True:
+            msg += " The invites channel is hidden from them."
+        elif rec.get("channel_hidden") is False:
+            msg += " (Couldn't hide the invites channel — check logs/admin channel.)"
+        await interaction.followup.send(msg[:1900], ephemeral=True)
 
     async def _get_wizarr_invitation(self, rec: dict) -> Optional[dict]:
         try:
