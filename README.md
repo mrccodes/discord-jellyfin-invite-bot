@@ -37,11 +37,18 @@ interactions.
 - Seerr with an admin API key
 - Questorr with a dashboard admin login
 - A Discord application invited with the `bot` and `applications.commands` scopes.
-  - With `AUTO_INVITE` on (default), enable **Server Members Intent** for the bot in the
-    Discord Developer Portal (Bot → Privileged Gateway Intents). Without it the bot can
-    still run when `AUTO_INVITE=false` — no privileged intents are needed then.
-  - To hide the invites channel from members after signup, the bot also needs
-    `Manage Channels` on that channel and a role higher than the member's highest role.
+  - With `AUTO_INVITE` on (default) or `USER_DEFAULT_DISCORD_ROLE_ID` set, enable
+    **Server Members Intent** for the bot in the Discord Developer Portal
+    (Bot → Privileged Gateway Intents). Without it the bot can still run when
+    `AUTO_INVITE=false` and no default role is configured — no privileged intents are
+    needed then.
+  - To assign a role on join (`USER_DEFAULT_DISCORD_ROLE_ID`), the bot needs
+    `Manage Roles` and its role must sit above that role.
+  - To hide the invites channel from members after signup, the bot needs `Manage Channels`
+    on that channel **and its highest role must be above the member's highest role** (a
+    member with no roles only has `@everyone`, which any bot role is above — but a member
+    with a role placed higher than the bot's role cannot be managed; `Administrator`
+    bypasses overwrites entirely).
 
 ## Deploy
 
@@ -86,6 +93,7 @@ Values marked **required** must be set.
 | `INVITES_CHANNEL_ID` | no | any channel | If set, `/invite` only works in this channel |
 | `HIDE_INVITE_CHANNEL` | no | `true` | After a successful mapping, deny `View Channel` on `INVITES_CHANNEL_ID` for that member |
 | `AUTO_INVITE` | no | `true` | DM an invite automatically when a new member joins the server (requires Server Members Intent) |
+| `USER_DEFAULT_DISCORD_ROLE_ID` | no | — | Role ID given to every new member on join (e.g. `Viewer`); applied on join regardless of `AUTO_INVITE`. Requires Manage Roles + Server Members Intent |
 | `ALLOWED_ROLE_IDS` | no | everyone | Comma-separated role IDs allowed to run `/invite` |
 | `ADMIN_CHANNEL_ID` | no | off | Channel for mapping success/failure notifications |
 | `WIZARR_URL` | yes | — | Internal base URL of Wizarr (what the bot calls, e.g. `http://<host>:5690`) |
@@ -145,9 +153,18 @@ Required env vars that are missing abort the bot at startup with a list of what'
   or manual step is needed — it's a normal Discord REST call). It requires the bot to have
   `Manage Channels` on that channel and a role above the member's highest role; users with
   `Administrator` bypass channel overwrites anyway. If this fails it is non-fatal: the
-  mapping still completes and the admin channel is alerted. Members who were mapped before
-  this option existed are not retroactively hidden — remove their `View Channel` overwrite
-  (or re-lock the channel) manually if needed.
+  mapping still completes and the admin channel is alerted. On startup the bot also retries
+  hiding for any `mapped` record whose `channel_hidden` isn't `true` yet, so fixing
+  permissions or setting `INVITES_CHANNEL_ID` later applies on the next restart.
+  `HIDE_INVITE_CHANNEL`/`INVITES_CHANNEL_ID` empty means nothing is hidden, and `/invite`
+  works in every channel. Discord only allows a bot to edit overwrites for members whose
+  highest role is below the bot's highest role, so put the bot's role above the default
+  role / any member roles it should be able to manage.
+- **Default role on join**: if `USER_DEFAULT_DISCORD_ROLE_ID` is set, every new (non-bot)
+  member is given that role the moment they join — independent of `AUTO_INVITE`. This runs
+  before the auto-invite logic and also fires for members who join while `AUTO_INVITE` is
+  off. Failures (missing `Manage Roles`, role above the bot) are logged and reported to the
+  admin channel.
 
 State is a single JSON file, `$DATA_DIR/state.json`, one record per Discord user
 (`pending` → `used` → `mapped`, or `expired`).

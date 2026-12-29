@@ -84,6 +84,9 @@ HIDE_INVITE_CHANNEL = _env_bool("HIDE_INVITE_CHANNEL", True)
 # DM an invite automatically when a new member joins the guild
 # (requires the privileged Server Members Intent in the Discord Developer Portal)
 AUTO_INVITE = _env_bool("AUTO_INVITE", True)
+# optional: Discord role id to give every new member on join (e.g. a "Viewer" role
+# placed below the bot's role). Requires Manage Roles + Server Members Intent.
+USER_DEFAULT_DISCORD_ROLE_ID = _env_int("USER_DEFAULT_DISCORD_ROLE_ID") or None
 
 WIZARR_URL = _env("WIZARR_URL").rstrip("/")
 WIZARR_PUBLIC_URL = _env("WIZARR_PUBLIC_URL").rstrip("/")
@@ -413,7 +416,9 @@ def invite_dm_text(user: discord.abc.User, url: str) -> str:
 
 class InviteBot(commands.Bot):
     def __init__(self) -> None:
-        intents = discord.Intents(guilds=True, members=AUTO_INVITE)
+        intents = discord.Intents(
+            guilds=True, members=bool(AUTO_INVITE or USER_DEFAULT_DISCORD_ROLE_ID)
+        )
         super().__init__(
             command_prefix="!",
             intents=intents,
@@ -455,10 +460,29 @@ class InviteCog(commands.Cog):
         self.bot = bot
 
     async def cog_load(self) -> None:
+        self._hide_backfilled = False
         self.poll_invitations.start()
 
     async def cog_unload(self) -> None:
         self.poll_invitations.cancel()
+
+    @commands.Cog.listener()
+    async def on_ready(self) -> None:
+        """Retry hiding the invites channel for already-mapped users (once per process).
+
+        Covers records mapped before INVITES_CHANNEL_ID / HIDE_INVITE_CHANNEL were set,
+        or mappings that succeeded while the bot lacked Manage Channels."""
+        if self._hide_backfilled or not HIDE_INVITE_CHANNEL or not INVITES_CHANNEL_ID:
+            return
+        self._hide_backfilled = True
+        assert self.bot.state
+        changed = False
+        for rec in self.bot.state.invites.values():
+            if rec.get("status") == "mapped" and rec.get("channel_hidden") is not True:
+                await self._hide_invite_channel(rec)
+                changed = True
+        if changed:
+            await self.bot.state.save()
 
     # ---- notifications ----
 
@@ -628,11 +652,54 @@ class InviteCog(commands.Cog):
 
     # ---- auto invite for new members ----
 
+    async def _apply_default_role(self, member: discord.Member) -> None:
+        """Give a new member USER_DEFAULT_DISCORD_ROLE_ID (if configured)."""
+        if not USER_DEFAULT_DISCORD_ROLE_ID:
+            return
+        guild = member.guild
+        role = guild.get_role(USER_DEFAULT_DISCORD_ROLE_ID)
+        if role is None:
+            try:
+                roles = await guild.fetch_roles()
+            except discord.HTTPException as exc:
+                log.warning("default role: could not fetch roles: %s", exc)
+                return
+            role = next((r for r in roles if r.id == USER_DEFAULT_DISCORD_ROLE_ID), None)
+        if role is None:
+            log.warning("default role id %s not found in guild %s", USER_DEFAULT_DISCORD_ROLE_ID, guild.id)
+            await self.notify_admin(
+                f"⚠️ `USER_DEFAULT_DISCORD_ROLE_ID` {USER_DEFAULT_DISCORD_ROLE_ID} does not exist in the server."
+            )
+            return
+        if any(r.id == role.id for r in getattr(member, "roles", [])):
+            return
+        try:
+            await member.add_roles(role, reason="default role for new member")
+            log.info("assigned default role %s to new member %s (%s)", role.name, member.id, member.name)
+        except discord.Forbidden:
+            log.warning(
+                "missing permission to give role %s to %s (need Manage Roles + bot role above it)",
+                role.name,
+                member.id,
+            )
+            await self.notify_admin(
+                f"⚠️ Could not give default role `{role.name}` to <@{member.id}>: give the bot "
+                f"`Manage Roles` and make sure its role is above `{role.name}`."
+            )
+        except discord.HTTPException as exc:
+            log.warning("could not give default role %s to %s: %s", role.name, member.id, exc)
+
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member) -> None:
-        if not AUTO_INVITE or member.bot:
+        if member.bot:
             return
         if GUILD_ID and member.guild.id != GUILD_ID:
+            return
+        try:
+            await self._apply_default_role(member)
+        except Exception:  # noqa: BLE001 - never break the gateway event
+            log.exception("default role assignment failed for %s (%s)", member.id, member.name)
+        if not AUTO_INVITE:
             return
         assert self.bot.state
         uid = str(member.id)
