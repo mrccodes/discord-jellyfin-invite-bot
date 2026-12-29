@@ -3,6 +3,8 @@
 discord-invite-bot
 
 /invite (in #invites) -> creates a single-use Wizarr invitation and DMs the link.
+New guild members are also auto-invited on join when AUTO_INVITE is enabled
+(requires the privileged Server Members Intent in the Discord Developer Portal).
 
 When the invitation is used, a background poll notices and completes the chain:
   1. Wizarr invitation `used_by` -> Jellyfin username
@@ -78,6 +80,9 @@ ALLOWED_ROLE_IDS = set(_env_ints("ALLOWED_ROLE_IDS"))
 ADMIN_CHANNEL_ID = _env_int("ADMIN_CHANNEL_ID") or None
 # hide INVITES_CHANNEL_ID from a member once their invite is mapped
 HIDE_INVITE_CHANNEL = _env_bool("HIDE_INVITE_CHANNEL", True)
+# DM an invite automatically when a new member joins the guild
+# (requires the privileged Server Members Intent in the Discord Developer Portal)
+AUTO_INVITE = _env_bool("AUTO_INVITE", True)
 
 WIZARR_URL = _env("WIZARR_URL").rstrip("/")
 WIZARR_PUBLIC_URL = _env("WIZARR_PUBLIC_URL").rstrip("/")
@@ -137,6 +142,10 @@ def now_iso() -> str:
 
 class ApiError(RuntimeError):
     pass
+
+
+class DmFailed(RuntimeError):
+    """The user could not be DM'd (DMs closed / blocked)."""
 
 
 async def http_json(
@@ -371,7 +380,7 @@ def invite_dm_text(user: discord.abc.User, url: str) -> str:
 
 class InviteBot(commands.Bot):
     def __init__(self) -> None:
-        intents = discord.Intents(guilds=True)
+        intents = discord.Intents(guilds=True, members=AUTO_INVITE)
         super().__init__(
             command_prefix="!",
             intents=intents,
@@ -450,7 +459,7 @@ class InviteCog(commands.Cog):
     async def invite(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         assert self.bot.session and self.bot.state and self.bot.questorr
-        session, state = self.bot.session, self.bot.state
+        state = self.bot.state
 
         if INVITES_CHANNEL_ID and interaction.channel_id != INVITES_CHANNEL_ID:
             await interaction.followup.send(
@@ -517,8 +526,13 @@ class InviteCog(commands.Cog):
                 # expired or unknown -> fall through and issue a fresh invite
 
         try:
-            inv = await wizarr_create_invite(session, interaction.user)
-            url = full_invite_url(inv)
+            await self._issue_invite(interaction.user, source="command")
+        except DmFailed:
+            await interaction.followup.send(
+                "I couldn't DM you — enable DMs from this server and run `/invite` again.",
+                ephemeral=True,
+            )
+            return
         except ApiError as exc:
             log.error("Wizarr invite creation failed: %s", exc)
             await self.notify_admin(
@@ -530,25 +544,34 @@ class InviteCog(commands.Cog):
             )
             return
 
-        if not await self.send_dm(interaction.user, invite_dm_text(interaction.user, url)):
+        await interaction.followup.send(
+            "Sent! Check your DMs for your personal invite link.", ephemeral=True
+        )
+
+    async def _issue_invite(self, user: discord.abc.User, *, source: str) -> dict:
+        """Create a single-use Wizarr invite, DM the link, store a pending record.
+
+        Raises ApiError if Wizarr fails and DmFailed if the DM cannot be sent."""
+        assert self.bot.session and self.bot.state
+        session, state = self.bot.session, self.bot.state
+        inv = await wizarr_create_invite(session, user)
+        url = full_invite_url(inv)
+        if not await self.send_dm(user, invite_dm_text(user, url)):
             try:
                 await wizarr_delete_invitation(session, inv.get("id"))
             except Exception:
                 log.warning("could not clean up unused invitation %s", inv.get("id"))
-            await interaction.followup.send(
-                "I couldn't DM you — enable DMs from this server and run `/invite` again.",
-                ephemeral=True,
-            )
-            return
-
-        state.invites[uid] = {
+            raise DmFailed(f"could not DM user {user.id}")
+        uid = str(user.id)
+        rec = {
             "discord_user_id": uid,
-            "discord_username": interaction.user.name,
-            "discord_display_name": interaction.user.display_name,
+            "discord_username": user.name,
+            "discord_display_name": user.display_name,
             "invite_id": inv.get("id"),
             "invite_code": inv.get("code"),
             "invite_url": url,
             "status": "pending",
+            "source": source,
             "created_at": now_iso(),
             "used_by": None,
             "jellyfin_user_id": None,
@@ -559,11 +582,62 @@ class InviteCog(commands.Cog):
             "admin_notified": False,
             "channel_hidden": None,
         }
+        state.invites[uid] = rec
         await state.save()
-        log.info("created invite %s for discord user %s (%s)", inv.get("id"), uid, interaction.user.name)
-        await interaction.followup.send(
-            "Sent! Check your DMs for your personal invite link.", ephemeral=True
+        log.info(
+            "created invite %s for discord user %s (%s) [%s]",
+            inv.get("id"),
+            uid,
+            user.name,
+            source,
         )
+        return rec
+
+    # ---- auto invite for new members ----
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: discord.Member) -> None:
+        if not AUTO_INVITE or member.bot:
+            return
+        if GUILD_ID and member.guild.id != GUILD_ID:
+            return
+        assert self.bot.state
+        uid = str(member.id)
+        rec = self.bot.state.invites.get(uid)
+        if rec:
+            status = rec.get("status")
+            if status in ("mapped", "used"):
+                return  # already set up, or finishing an existing invite
+            if status == "pending":
+                inv = await self._get_wizarr_invitation(rec)
+                if inv is not None and inv.get("status") == "pending":
+                    rec["invite_url"] = full_invite_url(inv)
+                    await self.bot.state.save()
+                    await self.send_dm(member, invite_dm_text(member, rec["invite_url"]))
+                    log.info("auto-invite: re-sent pending invite to %s (%s)", uid, member.name)
+                    return
+                if inv is not None and inv.get("status") == "used":
+                    rec["status"] = "used"
+                    if inv.get("used_by"):
+                        rec["used_by"] = inv.get("used_by")
+                    await self.bot.state.save()
+                    return
+                # expired / gone -> issue a fresh invite below
+
+        try:
+            await self._issue_invite(member, source="auto")
+            log.info("auto-invite: sent invite to new member %s (%s)", uid, member.name)
+        except DmFailed:
+            log.info("auto-invite: %s (%s) has DMs closed", uid, member.name)
+            await self.notify_admin(
+                f"ℹ️ New member <@{member.id}> (`{member.name}`) joined but I couldn't DM their "
+                "invite (DMs closed). They can run `/invite` once DMs are open."
+            )
+        except Exception as exc:  # noqa: BLE001 - never break the gateway event
+            log.exception("auto-invite failed for %s (%s)", uid, member.name)
+            await self.notify_admin(
+                f"⚠️ Auto-invite for new member <@{member.id}> (`{member.name}`) failed: {exc}"
+            )
 
     async def _get_wizarr_invitation(self, rec: dict) -> Optional[dict]:
         try:

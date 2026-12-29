@@ -7,7 +7,8 @@ A small always-on Discord bot that lets server members self-serve a Jellyfin inv
 
 ## How it works
 
-1. A member runs `/invite` in the configured channel.
+1. A member runs `/invite` in the configured channel — or, with `AUTO_INVITE` on (the
+   default), the bot does this step automatically the moment someone joins the server.
 2. The bot creates a single-use [Wizarr](https://github.com/wizarrrr/wizarr) invitation and
    DMs the link to the member.
 3. The member opens the link and creates their Jellyfin account through Wizarr's invite
@@ -36,9 +37,11 @@ interactions.
 - Seerr with an admin API key
 - Questorr with a dashboard admin login
 - A Discord application invited with the `bot` and `applications.commands` scopes.
-  No privileged intents are required. To hide the invites channel from members after
-  signup, the bot also needs `Manage Channels` on that channel and a role higher than the
-  member's highest role.
+  - With `AUTO_INVITE` on (default), enable **Server Members Intent** for the bot in the
+    Discord Developer Portal (Bot → Privileged Gateway Intents). Without it the bot can
+    still run when `AUTO_INVITE=false` — no privileged intents are needed then.
+  - To hide the invites channel from members after signup, the bot also needs
+    `Manage Channels` on that channel and a role higher than the member's highest role.
 
 ## Deploy
 
@@ -82,6 +85,7 @@ Values marked **required** must be set.
 | `GUILD_ID` | recommended | — | Guild (server) ID to sync slash commands to. Without it commands sync globally and can take up to an hour to appear |
 | `INVITES_CHANNEL_ID` | no | any channel | If set, `/invite` only works in this channel |
 | `HIDE_INVITE_CHANNEL` | no | `true` | After a successful mapping, deny `View Channel` on `INVITES_CHANNEL_ID` for that member |
+| `AUTO_INVITE` | no | `true` | DM an invite automatically when a new member joins the server (requires Server Members Intent) |
 | `ALLOWED_ROLE_IDS` | no | everyone | Comma-separated role IDs allowed to run `/invite` |
 | `ADMIN_CHANNEL_ID` | no | off | Channel for mapping success/failure notifications |
 | `WIZARR_URL` | yes | — | Internal base URL of Wizarr (what the bot calls, e.g. `http://<host>:5690`) |
@@ -128,6 +132,14 @@ Required env vars that are missing abort the bot at startup with a list of what'
 - Mapping failures retry every poll; after 3 failed attempts the admin channel is notified
   once for that user.
 - Invitation `label` is `discord:<user id> (<username>)` so invites can be traced in Wizarr.
+- **Auto-invite**: with `AUTO_INVITE=true`, a new member joining the server gets the same
+  single-use invite DM automatically (the bot requests the Server Members Intent only when
+  this is on, so `AUTO_INVITE=false` works without enabling it in the Developer Portal).
+  Bots, other guilds, and users who already have a `mapped` or `used` record are skipped; a
+  still-pending invite is re-sent rather than duplicated. If the new member has DMs closed,
+  the invite is cleaned up and the admin channel gets a note that they can run `/invite`
+  once DMs are open. The `/invite` channel/role restrictions don't apply to auto-invites.
+- Records carry `source: "command" | "auto"` in `state.json`.
 - **Hiding the invite channel**: after the mapping succeeds the bot adds a member-specific
   channel permission overwrite denying `View Channel` on `INVITES_CHANNEL_ID` (so no webhook
   or manual step is needed — it's a normal Discord REST call). It requires the bot to have
