@@ -76,6 +76,8 @@ GUILD_ID = _env_int("GUILD_ID") or None
 INVITES_CHANNEL_ID = _env_int("INVITES_CHANNEL_ID") or None
 ALLOWED_ROLE_IDS = set(_env_ints("ALLOWED_ROLE_IDS"))
 ADMIN_CHANNEL_ID = _env_int("ADMIN_CHANNEL_ID") or None
+# hide INVITES_CHANNEL_ID from a member once their invite is mapped
+HIDE_INVITE_CHANNEL = _env_bool("HIDE_INVITE_CHANNEL", True)
 
 WIZARR_URL = _env("WIZARR_URL").rstrip("/")
 WIZARR_PUBLIC_URL = _env("WIZARR_PUBLIC_URL").rstrip("/")
@@ -555,6 +557,7 @@ class InviteCog(commands.Cog):
             "error": None,
             "error_count": 0,
             "admin_notified": False,
+            "channel_hidden": None,
         }
         await state.save()
         log.info("created invite %s for discord user %s (%s)", inv.get("id"), uid, interaction.user.name)
@@ -673,6 +676,7 @@ class InviteCog(commands.Cog):
             error=None,
             error_count=0,
         )
+        await self._hide_invite_channel(rec)
         await state.save()
         log.info(
             "mapped discord %s (%s) -> seerr %s (jellyfin %s / %s)",
@@ -683,6 +687,63 @@ class InviteCog(commands.Cog):
             jf_id,
         )
         await self._notify_mapped(rec)
+
+    async def _hide_invite_channel(self, rec: dict) -> None:
+        """Deny view_channel for this member on the invites channel (non-fatal on failure)."""
+        if not HIDE_INVITE_CHANNEL or not INVITES_CHANNEL_ID:
+            return
+        uid = int(rec["discord_user_id"])
+        channel = self.bot.get_channel(INVITES_CHANNEL_ID)
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(INVITES_CHANNEL_ID)
+            except discord.HTTPException as exc:
+                log.warning("could not fetch invites channel %s: %s", INVITES_CHANNEL_ID, exc)
+                return
+        if not isinstance(channel, discord.TextChannel):
+            log.warning("invites channel %s is not a text channel", INVITES_CHANNEL_ID)
+            return
+
+        member = channel.guild.get_member(uid)
+        if member is None:
+            try:
+                member = await channel.guild.fetch_member(uid)
+            except discord.NotFound:
+                log.info("discord user %s left the server; nothing to hide", uid)
+                rec["channel_hidden"] = False
+                return
+            except discord.HTTPException as exc:
+                log.warning("could not fetch member %s: %s", uid, exc)
+                return
+
+        overwrite = channel.overwrites_for(member)
+        overwrite.update(view_channel=False)
+        try:
+            await channel.set_permissions(
+                member,
+                overwrite=overwrite,
+                reason=f"invite completed (seerr user {rec.get('seerr_user_id')})",
+            )
+        except discord.Forbidden:
+            log.warning(
+                "missing permission to hide #%s from %s (need Manage Channels + role above theirs)",
+                channel.name,
+                uid,
+            )
+            rec["channel_hidden"] = False
+            await self.notify_admin(
+                f"⚠️ Mapped <@{uid}> but could not hide <#{INVITES_CHANNEL_ID}>: give the bot "
+                "`Manage Channels` on that channel and make sure the bot's role is above the "
+                "member's highest role."
+            )
+            return
+        except discord.HTTPException as exc:
+            log.warning("could not hide #%s from %s: %s", channel.name, uid, exc)
+            rec["channel_hidden"] = False
+            return
+
+        rec["channel_hidden"] = True
+        log.info("hid #%s from discord user %s", channel.name, uid)
 
     async def _notify_mapped(self, rec: dict) -> None:
         try:

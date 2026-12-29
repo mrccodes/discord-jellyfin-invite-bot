@@ -19,7 +19,8 @@ A small always-on Discord bot that lets server members self-serve a Jellyfin inv
      (`POST /api/v1/user/import-from-jellyfin`, or looks up an existing Seerr user),
    - maps the Discord user to that Seerr user in
      [Questorr](https://github.com/Jellyforge-Dev/Questorr) (`POST /api/user-mappings`).
-5. The member gets a DM confirming the link; an optional admin channel gets a line for every
+5. The member gets a DM confirming the link; the bot then hides the invite channel from them
+   (member overwrite `view_channel=False`). An optional admin channel gets a line for every
    mapping (and for failures that keep retrying).
 
 Because it's a plain Discord bot, the same bot token can still be used by other REST-only
@@ -35,7 +36,9 @@ interactions.
 - Seerr with an admin API key
 - Questorr with a dashboard admin login
 - A Discord application invited with the `bot` and `applications.commands` scopes.
-  No privileged intents are required.
+  No privileged intents are required. To hide the invites channel from members after
+  signup, the bot also needs `Manage Channels` on that channel and a role higher than the
+  member's highest role.
 
 ## Deploy
 
@@ -78,6 +81,7 @@ Values marked **required** must be set.
 | `DISCORD_TOKEN` | yes | — | Discord bot token |
 | `GUILD_ID` | recommended | — | Guild (server) ID to sync slash commands to. Without it commands sync globally and can take up to an hour to appear |
 | `INVITES_CHANNEL_ID` | no | any channel | If set, `/invite` only works in this channel |
+| `HIDE_INVITE_CHANNEL` | no | `true` | After a successful mapping, deny `View Channel` on `INVITES_CHANNEL_ID` for that member |
 | `ALLOWED_ROLE_IDS` | no | everyone | Comma-separated role IDs allowed to run `/invite` |
 | `ADMIN_CHANNEL_ID` | no | off | Channel for mapping success/failure notifications |
 | `WIZARR_URL` | yes | — | Internal base URL of Wizarr (what the bot calls, e.g. `http://<host>:5690`) |
@@ -124,6 +128,14 @@ Required env vars that are missing abort the bot at startup with a list of what'
 - Mapping failures retry every poll; after 3 failed attempts the admin channel is notified
   once for that user.
 - Invitation `label` is `discord:<user id> (<username>)` so invites can be traced in Wizarr.
+- **Hiding the invite channel**: after the mapping succeeds the bot adds a member-specific
+  channel permission overwrite denying `View Channel` on `INVITES_CHANNEL_ID` (so no webhook
+  or manual step is needed — it's a normal Discord REST call). It requires the bot to have
+  `Manage Channels` on that channel and a role above the member's highest role; users with
+  `Administrator` bypass channel overwrites anyway. If this fails it is non-fatal: the
+  mapping still completes and the admin channel is alerted. Members who were mapped before
+  this option existed are not retroactively hidden — remove their `View Channel` overwrite
+  (or re-lock the channel) manually if needed.
 
 State is a single JSON file, `$DATA_DIR/state.json`, one record per Discord user
 (`pending` → `used` → `mapped`, or `expired`).
