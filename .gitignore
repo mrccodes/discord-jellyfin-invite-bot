@@ -1,0 +1,26 @@
+# Secrets / local configuration
+.env
+.env.*
+!.env.example
+webhooks.yaml
+
+# Runtime state and data
+data/
+*.db
+*.db-shm
+*.db-wal
+state.json
+state.json.migrated
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
