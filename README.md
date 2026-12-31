@@ -5,6 +5,9 @@ A small always-on Discord bot that lets server members self-serve a Jellyfin inv
 **Wizarr** creates the Jellyfin account, **Seerr** gets the matching request account, and
 **Questorr** gets the Discord ↔ Seerr user mapping.
 
+> [!NOTE]
+> The code in this project was written and tested by AI (DeepSeek V4.1 Flash) and hasn't been thoroughly reviewed or tested by hand. It works for my setup, but it may have bugs or security issues, so please look it over before running it on your own server.
+
 ## How it works
 
 1. A member runs `/invite` in the configured channel — or, with `AUTO_INVITE` on (the
