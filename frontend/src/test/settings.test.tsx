@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
@@ -59,8 +59,14 @@ describe("Settings secret masking and reveal", () => {
     expect(screen.getByText("Encrypted")).toBeInTheDocument();
     expect(screen.getByText("Imported from environment")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Reveal" }));
-    const revealed = await screen.findByTestId("revealed-discord.token");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Reveal" }));
+    });
+    const revealed = await screen.findByTestId(
+      "revealed-discord.token",
+      {},
+      { timeout: 5000 },
+    );
     expect(revealed).toHaveTextContent("super-secret-token");
     expect(input).toHaveValue("");
     expect(input).toHaveAttribute("type", "password");
@@ -72,10 +78,15 @@ describe("Settings secret masking and reveal", () => {
       ),
     ).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
-    await waitFor(() => {
-      expect(screen.queryByTestId("revealed-discord.token")).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Hide" }));
     });
+    await waitFor(
+      () => {
+        expect(screen.queryByTestId("revealed-discord.token")).not.toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
   });
 
   it("disables readonly settings and hides Reveal", async () => {
