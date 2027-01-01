@@ -42,10 +42,26 @@ jobs:
 
       - name: Verify bundled SPA matches frontend build
         run: |
-          if ! diff -rq --strip-trailing-cr frontend/dist src/usherr/webui/static; then
-            echo "::error::Committed src/usherr/webui/static differs from frontend/dist. Rebuild the frontend and commit the updated static assets."
-            exit 1
-          fi
+          python3 - <<'PY'
+          from pathlib import Path
+
+          def snapshot(root: Path) -> dict[str, bytes]:
+              return {
+                  str(p.relative_to(root)): p.read_bytes().replace(b"\r", b"")
+                  for p in root.rglob("*")
+                  if p.is_file()
+              }
+
+          built = snapshot(Path("frontend/dist"))
+          committed = snapshot(Path("src/usherr/webui/static"))
+          if built != committed:
+              print("Committed src/usherr/webui/static differs from frontend/dist:")
+              print("  only in build:   ", sorted(set(built) - set(committed)))
+              print("  only in repo:    ", sorted(set(committed) - set(built)))
+              print("  differing files: ", sorted(k for k in built.keys() & committed.keys() if built[k] != committed[k]))
+              raise SystemExit(1)
+          print("Bundled SPA matches frontend build.")
+          PY
 
       - name: Install dependencies
         run: uv sync --frozen
