@@ -292,7 +292,7 @@ outbound webhook feature that became usherr's VPN onboarding/offboarding support
 
 ## Contributing & translations
 
-Found a bug? [Open an issue](https://github.com/mrccodes/discord-jellyfin-invite-bot/issues)
+Found a bug? [Open an issue](https://github.com/mrccodes/usherr/issues)
 with your version, deploy method, steps to reproduce, and redacted logs. Pull requests
 are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the short version (branch from
 `usherr`, run the checks, keep PRs focused).

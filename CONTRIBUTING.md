@@ -4,7 +4,7 @@ Short version: report bugs with logs, keep PRs focused, let CI pass.
 
 ## Found a bug?
 
-[Open an issue](https://github.com/mrccodes/discord-jellyfin-invite-bot/issues) with:
+[Open an issue](https://github.com/mrccodes/usherr/issues) with:
 
 - usherr version (`usherr --version`) and how you run it (Dockge, TrueNAS 25.10, plain Docker)
 - what you expected vs. what happened
