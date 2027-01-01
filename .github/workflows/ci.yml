@@ -40,11 +40,12 @@ jobs:
         working-directory: frontend
         run: npm test
 
-      - name: Copy built SPA into package
+      - name: Verify bundled SPA matches frontend build
         run: |
-          rm -rf src/usherr/webui/static
-          mkdir -p src/usherr/webui/static
-          cp -r frontend/dist/. src/usherr/webui/static/
+          if ! diff -rq --strip-trailing-cr frontend/dist src/usherr/webui/static; then
+            echo "::error::Committed src/usherr/webui/static differs from frontend/dist. Rebuild the frontend and commit the updated static assets."
+            exit 1
+          fi
 
       - name: Install dependencies
         run: uv sync --frozen
