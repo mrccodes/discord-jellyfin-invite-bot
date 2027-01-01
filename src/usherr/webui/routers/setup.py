@@ -1,0 +1,204 @@
+"""Setup wizard state, autosaved draft and finish endpoints."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastapi import APIRouter, Depends, Request
+
+from ...config import ConfigError
+from ...settings_store import REQUIRED_SETTING_KEYS, SECRET_KEYS, SETTING_KEYS
+from ..auth import require_auth, require_csrf
+from ..schemas import SetupDraftRequest
+from . import config_store_of, get_runtime, validation_error_response
+
+log = logging.getLogger("usherr.webui.setup")
+
+DRAFT_KEY = "webui.setup_draft"
+SETUP_COMPLETE_KEY = "webui.setup_complete"
+MAX_STEP = 7
+
+router = APIRouter(tags=["setup"])
+
+
+def _is_empty(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value.strip() == ""
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return len(value) == 0
+    return False
+
+
+def _is_secret_key(key: str) -> bool:
+    if key in SECRET_KEYS:
+        return True
+    spec = SETTING_KEYS.get(key)
+    return bool(spec and spec[0] == "secret")
+
+
+def _normalize_draft(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {"step": 1, "completed_steps": [], "values": {}}
+    step = raw.get("step")
+    if not isinstance(step, int) or isinstance(step, bool) or not 1 <= step <= MAX_STEP:
+        step = 1
+    completed_raw = raw.get("completed_steps")
+    completed: list[int] = []
+    if isinstance(completed_raw, list):
+        for item in completed_raw:
+            if isinstance(item, int) and not isinstance(item, bool) and 1 <= item <= MAX_STEP:
+                completed.append(item)
+    values = raw.get("values")
+    if not isinstance(values, dict):
+        values = {}
+    # Never return secret draft values over the API.
+    safe_values = {k: v for k, v in values.items() if isinstance(k, str) and not _is_secret_key(k)}
+    return {
+        "step": step,
+        "completed_steps": sorted(set(completed)),
+        "values": safe_values,
+    }
+
+
+def _draftable_values(values: dict[str, Any]) -> dict[str, Any]:
+    return {
+        str(key): value
+        for key, value in values.items()
+        if key in SETTING_KEYS and not _is_secret_key(str(key))
+    }
+
+
+def _saveable_values(values: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in values.items():
+        if key not in SETTING_KEYS or key == "security.encryption_key":
+            continue
+        if _is_secret_key(key) and _is_empty(value):
+            # Blank secret drafts keep the previously stored secret.
+            continue
+        if key in REQUIRED_SETTING_KEYS and _is_empty(value):
+            # Partial drafts are allowed; finish validates required settings.
+            continue
+        out[key] = value
+    return out
+
+
+@router.get("/setup/state")
+async def get_setup_state(
+    request: Request,
+    _sid: str = Depends(require_auth),
+) -> dict[str, Any]:
+    runtime = get_runtime(request)
+    store = config_store_of(runtime)
+    draft = _normalize_draft(await store.get_internal(DRAFT_KEY, {}))
+    snapshot = await store.setup_state_snapshot()
+    draft_values = dict(snapshot["values"])
+    for key, value in draft["values"].items():
+        if not _is_secret_key(key):
+            draft_values[key] = value
+    errors = await store.validate_current()
+    encryption = await store.encryption_status_for_api()
+    checks = [
+        {
+            "label": "Configuration",
+            "name": "configuration",
+            "ok": not errors,
+            "status": "ok" if not errors else "error",
+            "detail": "All required settings are present" if not errors else "; ".join(errors),
+            "errors": errors,
+        },
+        {
+            "label": "Encryption",
+            "name": "encryption",
+            "ok": bool(encryption.get("enabled")),
+            "status": "ok" if encryption.get("enabled") else "warning",
+            "detail": (
+                "Secrets are encrypted at rest"
+                if encryption.get("enabled")
+                else "Encryption key is not configured; secrets are stored in plaintext"
+            ),
+        },
+    ]
+    return {
+        "step": draft["step"],
+        "completed_steps": draft["completed_steps"],
+        "draft": draft_values,
+        "configured_secrets": snapshot["configured_secrets"],
+        "masked_secrets": snapshot["masked_secrets"],
+        "sources": snapshot["sources"],
+        "seeding_summary": store.seeding_summary(),
+        "encryption_status": encryption,
+        "checks": checks,
+    }
+
+
+@router.post("/setup/draft")
+async def save_setup_draft(
+    payload: SetupDraftRequest,
+    request: Request,
+    _sid: str = Depends(require_csrf),
+) -> Any:
+    runtime = get_runtime(request)
+    store = config_store_of(runtime)
+    step = payload.step
+    if not isinstance(step, int) or isinstance(step, bool):
+        step = 1
+    step = min(MAX_STEP, max(1, step))
+
+    incoming_values = payload.values if isinstance(payload.values, dict) else {}
+    to_save = _saveable_values(incoming_values)
+    if to_save:
+        try:
+            await store.set_values(to_save, source="ui")
+        except ConfigError as exc:
+            return validation_error_response(exc.errors)
+        except ValueError as exc:
+            return validation_error_response([str(exc)])
+
+    existing = _normalize_draft(await store.get_internal(DRAFT_KEY, {}))
+    merged_values = {
+        **existing["values"],
+        **_draftable_values(incoming_values),
+    }
+    completed = sorted(set(existing["completed_steps"]) | set(range(1, step)))
+    draft = {
+        "step": step,
+        "completed_steps": completed,
+        "values": merged_values,
+    }
+    await store.set_internal(DRAFT_KEY, draft)
+
+    return {
+        "ok": True,
+        "step": step,
+        "completed_steps": completed,
+        "saved_keys": sorted(to_save),
+    }
+
+
+@router.post("/setup/finish")
+async def finish_setup(
+    request: Request,
+    _sid: str = Depends(require_csrf),
+) -> Any:
+    runtime = get_runtime(request)
+    store = config_store_of(runtime)
+    errors = await store.validate_current()
+    if errors:
+        return validation_error_response(errors)
+
+    await store.delete_internal(DRAFT_KEY)
+    await store.set_internal(SETUP_COMPLETE_KEY, True)
+    reload_settings = getattr(runtime, "reload_settings", None)
+    if callable(reload_settings):
+        await reload_settings()
+    bot_state = str(getattr(runtime, "bot_state", "stopped"))
+    log.info("setup finished via Web UI; bot_state=%s", bot_state)
+    return {
+        "ok": True,
+        "setup_complete": True,
+        "bot_state": bot_state,
+    }

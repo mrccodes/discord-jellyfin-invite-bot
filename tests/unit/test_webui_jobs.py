@@ -1,0 +1,387 @@
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from typing import Any
+
+import aiohttp
+import pytest
+from aioresponses import aioresponses
+
+import usherr.webui.jobs as jobs_module
+from usherr.secrets import SecretKeyError
+from usherr.webui.jobs import JobManager
+
+
+class FakeConfigStore:
+    def __init__(self, settings: Any) -> None:
+        self.settings = settings
+        self.get_calls = 0
+        self.enable_calls = 0
+        self.delay = 0.0
+        self.raise_encryption: Exception | None = None
+
+    async def get_settings(self) -> Any:
+        self.get_calls += 1
+        return self.settings
+
+    async def enable_encryption(self) -> int:
+        if self.raise_encryption is not None:
+            raise self.raise_encryption
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        self.enable_calls += 1
+        return 3
+
+
+class FakeRepo:
+    def __init__(self) -> None:
+        self.rows: dict[int, dict[str, Any]] = {}
+        self.by_name: dict[str, dict[str, Any]] = {}
+
+    async def get_webhook(self, webhook_id: int) -> dict[str, Any] | None:
+        return self.rows.get(webhook_id)
+
+    async def get_webhook_by_name(self, name: str) -> dict[str, Any] | None:
+        return self.by_name.get(name)
+
+
+class FakeWebhooks:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.result = (True, "HTTP 200")
+        self.error: Exception | None = None
+
+    async def send_test_event(self, name: str) -> tuple[bool, str]:
+        self.calls.append(name)
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+def _runtime(
+    settings: Any,
+    session: Any,
+    *,
+    store: FakeConfigStore | None = None,
+    repo: FakeRepo | None = None,
+    webhooks: FakeWebhooks | None = None,
+) -> Any:
+    return SimpleNamespace(
+        settings=settings,
+        config_store=store or FakeConfigStore(settings),
+        session=session,
+        repo=repo or FakeRepo(),
+        webhooks=webhooks or FakeWebhooks(),
+    )
+
+
+async def _wait(manager: JobManager, job_id: str, timeout: float = 5.0) -> dict[str, Any]:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while True:
+        job = manager.get(job_id)
+        if job is not None and job["status"] in ("done", "failed"):
+            return job
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError(f"job {job_id} did not finish: {job}")
+        await asyncio.sleep(0.005)
+
+
+async def test_job_lifecycle_success_and_lookup(aiohttp_session, settings) -> None:
+    manager = JobManager(_runtime(settings, aiohttp_session))
+    job_id = await manager.submit("test_seerr")
+    assert job_id.startswith("job_")
+    with aioresponses() as mocked:
+        mocked.get(
+            f"{settings.seerr_api_url}/user?take=1",
+            payload={"results": []},
+            status=200,
+        )
+        job = await _wait(manager, job_id)
+    assert job["kind"] == "test_seerr"
+    assert job["status"] == "done"
+    assert job["progress"] == 100
+    assert job["result"]["ok"] is True
+    assert job["error"] is None
+    assert manager.get(job_id) == job
+    assert manager.get("missing") is None
+    assert manager.list_jobs() == [job]
+
+    with pytest.raises(ValueError, match="unknown job kind"):
+        await manager.submit("not_a_kind")
+
+
+async def test_test_discord_success_and_failure_paths(aiohttp_session, settings) -> None:
+    manager = JobManager(_runtime(settings, aiohttp_session))
+    with aioresponses() as mocked:
+        mocked.get(
+            "https://discord.com/api/v10/users/@me",
+            payload={"id": "42", "username": "usherr-bot"},
+            status=200,
+        )
+        job = await _wait(manager, await manager.submit("test_discord"))
+    assert job["status"] == "done"
+    assert job["result"] == {"ok": True, "username": "usherr-bot", "bot_id": "42"}
+
+    with aioresponses() as mocked:
+        mocked.get(
+            "https://discord.com/api/v10/users/@me",
+            body="401: Unauthorized",
+            status=401,
+        )
+        job = await _wait(manager, await manager.submit("test_discord"))
+    assert job["status"] == "failed"
+    assert job["result"]["ok"] is False
+    assert "HTTP 401" in job["result"]["error"]
+    assert job["error"] == job["result"]["error"]
+
+    with aioresponses() as mocked:
+        mocked.get(
+            "https://discord.com/api/v10/users/@me",
+            exception=aiohttp.ClientError("network down"),
+        )
+        job = await _wait(manager, await manager.submit("test_discord"))
+    assert job["status"] == "failed"
+    assert job["result"]["ok"] is False
+    assert "ClientError" in job["result"]["error"]
+
+    with aioresponses() as mocked:
+        mocked.get(
+            "https://discord.com/api/v10/users/@me",
+            body="not json",
+            status=200,
+        )
+        job = await _wait(manager, await manager.submit("test_discord"))
+    assert job["status"] == "failed"
+    assert "invalid JSON" in job["result"]["error"]
+
+    empty_settings = SimpleNamespace(**{**settings.__dict__, "discord_token": ""})
+    manager_no_token = JobManager(_runtime(empty_settings, aiohttp_session))
+    job = await _wait(manager_no_token, await manager_no_token.submit("test_discord"))
+    assert job["status"] == "failed"
+    assert job["result"]["ok"] is False
+
+
+async def test_test_wizarr_success_and_failure(aiohttp_session, settings) -> None:
+    manager = JobManager(_runtime(settings, aiohttp_session))
+    with aioresponses() as mocked:
+        mocked.get(
+            f"{settings.wizarr_url}/api/invitations",
+            payload={"invitations": [{"id": 1}, {"id": 2}]},
+            status=200,
+        )
+        job = await _wait(manager, await manager.submit("test_wizarr"))
+    assert job["status"] == "done"
+    assert job["result"] == {"ok": True, "invitation_count": 2}
+
+    with aioresponses() as mocked:
+        mocked.get(
+            f"{settings.wizarr_url}/api/invitations",
+            body="server error",
+            status=500,
+        )
+        job = await _wait(manager, await manager.submit("test_wizarr"))
+    assert job["status"] == "failed"
+    assert job["result"]["ok"] is False
+    assert "HTTP 500" in job["error"]
+
+
+async def test_discover_wizarr_servers_and_libraries(aiohttp_session, settings) -> None:
+    manager = JobManager(_runtime(settings, aiohttp_session))
+    with aioresponses() as mocked:
+        mocked.get(
+            f"{settings.wizarr_url}/api/servers",
+            payload={
+                "servers": [
+                    {"id": 1, "name": "Main"},
+                    {"id": 2, "title": "Backup"},
+                    {"server_id": 3},
+                    "4",
+                ]
+            },
+            status=200,
+        )
+        mocked.get(
+            f"{settings.wizarr_url}/api/libraries",
+            payload=[{"id": 10, "name": "Movies"}],
+            status=200,
+        )
+        job = await _wait(manager, await manager.submit("discover_wizarr_servers"))
+    assert job["status"] == "done"
+    assert job["result"]["ok"] is True
+    assert job["result"]["servers"] == [
+        {"id": 1, "name": "Main"},
+        {"id": 2, "name": "Backup"},
+        {"id": 3, "name": "3"},
+        {"id": "4", "name": "4"},
+    ]
+    assert job["result"]["libraries"] == [{"id": 10, "name": "Movies"}]
+
+    with aioresponses() as mocked:
+        mocked.get(
+            f"{settings.wizarr_url}/api/servers",
+            payload={"servers": []},
+            status=200,
+        )
+        mocked.get(
+            f"{settings.wizarr_url}/api/libraries",
+            payload={"unexpected": {}},
+            status=200,
+        )
+        job = await _wait(manager, await manager.submit("discover_wizarr_servers"))
+    assert job["status"] == "done"
+    assert job["result"]["libraries"] == []
+
+
+async def test_test_jellyfin_success_and_unexpected_response(aiohttp_session, settings) -> None:
+    manager = JobManager(_runtime(settings, aiohttp_session))
+    with aioresponses() as mocked:
+        mocked.get(
+            f"{settings.jellyfin_url}/Users",
+            payload=[{"Name": "alice"}, {"Name": "bob"}],
+            status=200,
+        )
+        job = await _wait(manager, await manager.submit("test_jellyfin"))
+    assert job["status"] == "done"
+    assert job["result"] == {"ok": True, "user_count": 2}
+
+    with aioresponses() as mocked:
+        mocked.get(
+            f"{settings.jellyfin_url}/Users",
+            payload={"Users": []},
+            status=200,
+        )
+        job = await _wait(manager, await manager.submit("test_jellyfin"))
+    assert job["status"] == "failed"
+    assert "unexpected Jellyfin" in job["error"]
+
+
+async def test_test_seerr_failure(aiohttp_session, settings) -> None:
+    manager = JobManager(_runtime(settings, aiohttp_session))
+    with aioresponses() as mocked:
+        mocked.get(
+            f"{settings.seerr_api_url}/user?take=1",
+            body="forbidden",
+            status=403,
+        )
+        job = await _wait(manager, await manager.submit("test_seerr"))
+    assert job["status"] == "failed"
+    assert job["result"]["ok"] is False
+
+
+async def test_test_questorr_success_and_failure(
+    aiohttp_session, settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FakeQuestorr:
+        result: Any = [{"username": "a"}, {"username": "b"}]
+        error: Exception | None = None
+
+        def __init__(self, session: Any, passed_settings: Any) -> None:
+            assert session is aiohttp_session
+            assert passed_settings is settings
+
+        async def seerr_users(self) -> list[dict[str, Any]]:
+            if self.error is not None:
+                raise self.error
+            return self.result
+
+    monkeypatch.setattr(jobs_module, "QuestorrClient", FakeQuestorr)
+    manager = JobManager(_runtime(settings, aiohttp_session))
+    job = await _wait(manager, await manager.submit("test_questorr"))
+    assert job["result"] == {"ok": True, "user_count": 2}
+
+    FakeQuestorr.error = RuntimeError("bad login")
+    job = await _wait(manager, await manager.submit("test_questorr"))
+    assert job["status"] == "failed"
+    assert "RuntimeError" in job["error"]
+
+
+async def test_test_webhook_resolves_name_and_id(aiohttp_session, settings) -> None:
+    repo = FakeRepo()
+    repo.rows[5] = {"id": 5, "name": "n8n-hook"}
+    repo.by_name["n8n-hook"] = {"id": 5, "name": "n8n-hook"}
+    webhooks = FakeWebhooks()
+    manager = JobManager(_runtime(settings, aiohttp_session, repo=repo, webhooks=webhooks))
+
+    job = await _wait(manager, await manager.submit("test_webhook", 5))
+    assert job["status"] == "done"
+    assert job["result"] == {"ok": True, "detail": "HTTP 200"}
+    assert webhooks.calls == ["n8n-hook"]
+
+    job = await _wait(manager, await manager.submit("test_webhook", "n8n-hook"))
+    assert job["result"]["ok"] is True
+    assert webhooks.calls == ["n8n-hook", "n8n-hook"]
+
+    job = await _wait(manager, await manager.submit("test_webhook", "9"))
+    assert webhooks.calls[-1] == "9"
+
+    webhooks.result = (False, "connection refused")
+    job = await _wait(manager, await manager.submit("test_webhook", "n8n-hook"))
+    assert job["status"] == "failed"
+    assert job["error"] == "connection refused"
+    assert job["result"] == {"ok": False, "detail": "connection refused"}
+
+    webhooks.error = RuntimeError("boom")
+    job = await _wait(manager, await manager.submit("test_webhook", "n8n-hook"))
+    assert job["status"] == "failed"
+    assert "RuntimeError" in job["error"]
+
+    job = await _wait(manager, await manager.submit("test_webhook", None))
+    assert job["status"] == "failed"
+    assert "target is required" in job["error"]
+
+
+async def test_apply_encryption_success_failure_and_timeout(aiohttp_session, settings) -> None:
+    store = FakeConfigStore(settings)
+    manager = JobManager(_runtime(settings, aiohttp_session, store=store))
+    job = await _wait(manager, await manager.submit("apply_encryption"))
+    assert job["status"] == "done"
+    assert job["result"] == {"ok": True, "encrypted_count": 3}
+    assert store.enable_calls == 1
+
+    store.raise_encryption = SecretKeyError("encryption key is not configured")
+    job = await _wait(manager, await manager.submit("apply_encryption"))
+    assert job["status"] == "failed"
+    assert "encryption key is not configured" in job["error"]
+
+    store.raise_encryption = None
+    store.delay = 1.0
+    fast_manager = JobManager(_runtime(settings, aiohttp_session, store=store), timeout=0.01)
+    job = await _wait(fast_manager, await fast_manager.submit("apply_encryption"))
+    assert job["status"] == "failed"
+    assert "timed out" in job["error"]
+    assert job["result"]["ok"] is False
+    await fast_manager.shutdown()
+
+
+async def test_settings_refresh_failure_falls_back_to_runtime_snapshot(
+    aiohttp_session, settings
+) -> None:
+    class BrokenStore(FakeConfigStore):
+        async def get_settings(self) -> Any:
+            raise RuntimeError("db broken")
+
+    runtime = _runtime(settings, aiohttp_session, store=BrokenStore(settings))
+    manager = JobManager(runtime)
+    with aioresponses() as mocked:
+        mocked.get(
+            f"{settings.wizarr_url}/api/invitations",
+            payload={"invitations": []},
+            status=200,
+        )
+        job = await _wait(manager, await manager.submit("test_wizarr"))
+    assert job["status"] == "done"
+    assert job["result"] == {"ok": True, "invitation_count": 0}
+
+
+async def test_shutdown_cancels_running_and_queued_tasks(aiohttp_session, settings) -> None:
+    store = FakeConfigStore(settings)
+    store.delay = 1.0
+    manager = JobManager(_runtime(settings, aiohttp_session, store=store))
+    job_id = await manager.submit("apply_encryption")
+    await asyncio.sleep(0)
+    await manager.shutdown()
+    job = manager.get(job_id)
+    assert job is not None
+    assert job["status"] == "failed"
+    assert job["error"] == "job cancelled"

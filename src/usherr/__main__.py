@@ -3,17 +3,24 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import contextlib
 import importlib
 import logging
+import os
+import signal
 import sys
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any
 
 import discord
 
 from . import __version__
-from .config import ConfigError, Settings, load_settings
+from .clients.webhooks import hooks_from_rows_with_errors
+from .config import ConfigError, Settings, load_bootstrap_settings
+from .secrets import SecretStore
+from .settings_store import ConfigStore
+from .state import Repository
 
 log = logging.getLogger("usherr")
 
@@ -31,7 +38,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--check-config",
         action="store_true",
-        help="Validate environment configuration (and webhooks config if present) and exit.",
+        help="Validate bootstrap env and database settings and exit.",
     )
     return parser
 
@@ -42,27 +49,52 @@ def _print_config_errors(errors: Sequence[str]) -> None:
         print(f" - {error}", file=sys.stderr)
 
 
-def _validate_webhooks(settings: Settings) -> list[str]:
-    """Validate the optional webhooks YAML file if it exists.
+async def _initialize_store(bootstrap: Settings) -> Settings:
+    secrets = SecretStore(bootstrap.encryption_key)
+    repo = Repository(bootstrap.state_path)
+    await repo.initialize()
+    try:
+        store = ConfigStore(repo, secrets, env=os.environ)
+        return await store.initialize()
+    finally:
+        await repo.close()
 
-    The webhooks client is loaded lazily; ``load_hooks(path: Path)`` is expected
-    to raise ConfigError with a list of problems for invalid configuration.
-    """
-    webhooks_file: Path = settings.webhooks_file
-    if not webhooks_file.exists():
-        return []
+
+async def _validate_db_webhooks(bootstrap: Settings, settings: Settings) -> None:
+    repo = Repository(settings.state_path)
+    await repo.initialize()
     try:
-        module = importlib.import_module("usherr.clients.webhooks")
-        load_hooks: Any = module.load_hooks
-    except (ImportError, AttributeError):
-        return []
-    try:
-        load_hooks(webhooks_file)
-    except ConfigError as exc:
-        return exc.errors
-    except Exception as exc:  # noqa: BLE001 - surface any loader failure as a config error
-        return [f"webhooks config {webhooks_file}: {type(exc).__name__}: {exc}"]
-    return []
+        rows = await repo.list_webhooks(enabled_only=True)
+    finally:
+        await repo.close()
+    _hooks, errors = hooks_from_rows_with_errors(
+        rows, secrets=SecretStore(bootstrap.encryption_key)
+    )
+    if errors:
+        raise ConfigError(errors)
+
+
+def _install_signal_handlers(runtime: Any, loop: asyncio.AbstractEventLoop) -> None:
+    def _request_stop() -> None:
+        runtime.request_stop()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, _request_stop)
+            continue
+        except (NotImplementedError, RuntimeError):
+            pass
+
+        def _handler(
+            signum: int,
+            frame: Any,
+            _runtime: Any = runtime,
+            _loop: asyncio.AbstractEventLoop = loop,
+        ) -> None:
+            _loop.call_soon_threadsafe(_runtime.request_stop)
+
+        with contextlib.suppress(ValueError, OSError):
+            signal.signal(sig, _handler)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -72,40 +104,65 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     try:
-        settings = load_settings()
+        bootstrap = load_bootstrap_settings()
     except ConfigError as exc:
         _print_config_errors(exc.errors)
         return 1
 
-    webhook_errors = _validate_webhooks(settings)
     if args.check_config:
-        if webhook_errors:
-            _print_config_errors(webhook_errors)
+        if not bootstrap.state_path.exists():
+            print("Configuration OK (setup incomplete — open the Web UI)")
+            return 0
+        try:
+            settings = asyncio.run(_initialize_store(bootstrap))
+            asyncio.run(_validate_db_webhooks(bootstrap, settings))
+        except ConfigError as exc:
+            _print_config_errors(exc.errors)
             return 1
         print("Configuration OK")
         return 0
 
-    if webhook_errors:
-        _print_config_errors(webhook_errors)
-        return 1
-
     from .logging_setup import configure_logging
 
-    configure_logging(settings.log_level)
+    # load_bootstrap_settings() only carries bootstrap values (discord_token is
+    # empty), so normal runs always boot the Web UI runtime. A fully populated
+    # Settings object (legacy embedders/tests) keeps the direct synchronous bot
+    # startup path for backwards compatibility.
+    if bootstrap.discord_token:
+        try:
+            settings = asyncio.run(_initialize_store(bootstrap))
+        except ConfigError as exc:
+            _print_config_errors(exc.errors)
+            return 1
+        configure_logging(settings.log_level)
+        log.info("usherr %s starting", __version__)
+        bot_module = importlib.import_module("usherr.bot")
+        bot_class: Any = bot_module.UsherrBot
+        bot = bot_class(settings)
+        try:
+            bot.run(settings.discord_token, log_handler=None)
+        except discord.PrivilegedIntentsRequired:
+            print(
+                "Error: the Server Members Intent is required but is not enabled.\n"
+                "Enable it in the Discord Developer Portal → your application → Bot → "
+                "Privileged Gateway Intents → Server Members Intent, then restart usherr.",
+                file=sys.stderr,
+            )
+            return 1
+        return 0
+
+    from .webui.runtime import UsherrRuntime
+
+    configure_logging(bootstrap.log_level)
     log.info("usherr %s starting", __version__)
-    bot_module = importlib.import_module("usherr.bot")
-    bot_class: Any = bot_module.UsherrBot
-    bot = bot_class(settings)
-    try:
-        bot.run(settings.discord_token, log_handler=None)
-    except discord.PrivilegedIntentsRequired:
-        print(
-            "Error: the Server Members Intent is required but is not enabled.\n"
-            "Enable it in the Discord Developer Portal → your application → Bot → "
-            "Privileged Gateway Intents → Server Members Intent, then restart usherr.",
-            file=sys.stderr,
-        )
-        return 1
+    runtime = UsherrRuntime(bootstrap)
+
+    async def _serve() -> None:
+        loop = asyncio.get_running_loop()
+        _install_signal_handlers(runtime, loop)
+        await runtime.run()
+
+    asyncio.run(_serve())
     return 0
 
 
