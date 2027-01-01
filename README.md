@@ -31,8 +31,12 @@ Have these running and reachable from the usherr container before finishing setu
 | [Questorr](https://github.com/Jellyforge-Dev/Questorr) | **Required** | Discord ↔ Seerr user mapping |
 | [n8n](https://n8n.io/) / any HTTP webhook receiver | Optional | VPN onboarding/offboarding via generic outbound webhooks (no native VPN integrations) |
 
-All four media-stack integrations are required to complete the setup wizard; optional
-automation like WireGuard peer provisioning is configured on the `/webhooks` page.
+All four media-stack integrations are required to complete the setup wizard. The
+`/webhooks` page only configures **generic outbound HTTP hooks** — usherr has no VPN
+code of its own. If you want VPN onboarding/offboarding (for example, an n8n workflow
+that creates or removes a WireGuard client peer on your router and returns a `.conf`
+file in the onboarding DM), point a hook at your own automation; see `/docs/webhooks`
+for the event catalog and n8n recipes.
 
 ## Quick start (Docker Compose / Dockge)
 
