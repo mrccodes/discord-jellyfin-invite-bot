@@ -230,6 +230,125 @@ describe("Setup wizard autosave and resume", () => {
   });
 });
 
+describe("Discord onboarding guidance and guild check", () => {
+  it("shows Discord app setup steps and renders check results with an invite link", async () => {
+    setCsrfToken("setup-csrf");
+    mockFetch((request) => {
+      if (request.method === "GET" && request.path === "/api/setup/state") {
+        return {
+          body: setupState({
+            step: 2,
+            draft: { "discord.guild_id": "123456" },
+            configured_secrets: ["discord.token"],
+            masked_secrets: { "discord.token": "••••oken" },
+          }),
+        };
+      }
+      if (request.method === "POST" && request.path === "/api/setup/draft") {
+        return { body: { ok: true } };
+      }
+      if (request.method === "POST" && request.path === "/api/jobs") {
+        return { body: { id: "job_discord" } };
+      }
+      if (request.method === "GET" && request.path === "/api/jobs/job_discord") {
+        return {
+          body: {
+            id: "job_discord",
+            kind: "check_discord_guild",
+            status: "failed",
+            progress: 100,
+            error:
+              "Discord returned Missing Access (50001): the bot is not in guild 123456 or lacks access.",
+            result: {
+              ok: false,
+              error:
+                "Discord returned Missing Access (50001): the bot is not in guild 123456 or lacks access.",
+              invite_url:
+                "https://discord.com/oauth2/authorize?client_id=42&scope=bot+applications.commands&permissions=1",
+              checks: [
+                { label: "Bot token", ok: true, detail: "Authenticated as usherr (42)." },
+                {
+                  label: "Guild membership/access",
+                  ok: false,
+                  detail: "Discord returned HTTP 403 (Missing Access / 50001).",
+                },
+              ],
+            },
+          },
+        };
+      }
+      return undefined;
+    });
+
+    renderSetup();
+
+    expect(await screen.findByRole("heading", { name: "Discord" })).toBeInTheDocument();
+    expect(screen.getByText(/New Application/)).toBeInTheDocument();
+    expect(screen.getByText(/OAuth2 → URL Generator/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Privileged Gateway Intents/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/applications\.commands/).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Test Discord connection" })).not.toBeInTheDocument();
+
+    const checkButton = screen.getByRole("button", {
+      name: "Check guild access & permissions",
+    });
+    fireEvent.click(checkButton);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Missing Access \(50001\)/);
+    expect(screen.getByText(/Bot token/)).toBeInTheDocument();
+    expect(screen.getByText(/Guild membership\/access/)).toBeInTheDocument();
+    expect(screen.getByText("Pass")).toBeInTheDocument();
+    expect(screen.getByText("Fail")).toBeInTheDocument();
+    const invite = screen.getByRole("link", {
+      name: "Invite / re-invite bot to your server",
+    });
+    expect(invite).toHaveAttribute(
+      "href",
+      "https://discord.com/oauth2/authorize?client_id=42&scope=bot+applications.commands&permissions=1",
+    );
+    expect(invite).toHaveAttribute("target", "_blank");
+    expect(invite).toHaveAttribute("rel", "noreferrer");
+  });
+
+  it("shows the 422 bot_error message when finishing setup fails to start the bot", async () => {
+    setCsrfToken("setup-csrf");
+    const finishError =
+      "Discord rejected slash-command sync (403 / 50001 Missing Access): the bot is not in the configured guild.";
+    mockFetch((request) => {
+      if (request.method === "GET" && request.path === "/api/setup/state") {
+        return { body: setupState({ step: 8 }) };
+      }
+      if (request.method === "POST" && request.path === "/api/setup/draft") {
+        return { body: { ok: true } };
+      }
+      if (request.method === "POST" && request.path === "/api/setup/finish") {
+        return {
+          status: 422,
+          body: {
+            detail: finishError,
+            errors: [finishError],
+            bot_state: "error",
+            bot_error: finishError,
+          },
+        };
+      }
+      return undefined;
+    });
+
+    renderSetup();
+
+    expect(
+      await screen.findByRole("heading", { name: "Onboarding Rules & Finish" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Finish Setup & Start Bot" }));
+
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.some((node) => node.textContent?.includes(finishError))).toBe(true);
+    expect(screen.queryByText(/Setup complete/)).not.toBeInTheDocument();
+  });
+});
+
 describe("Wizarr setup wizard flow", () => {
   it("splits Wizarr into connection and discovery steps within an 8-step wizard", async () => {
     setCsrfToken("setup-csrf");

@@ -56,6 +56,20 @@ URL-safe `-_`). There is no default key and no key file. See
 
 ## Step 2 — Discord
 
+Before filling in the fields, create and invite the bot in the Discord Developer
+Portal:
+
+1. Open the Discord Developer Portal → **New Application** named `usherr`.
+2. Open the **Bot** tab → set the username to `usherr` → **Reset Token** /
+   **Copy** → paste the token into **Discord Bot Token** below.
+3. Open **OAuth2 → URL Generator** → select scopes `bot` +
+   `applications.commands`; select permissions **Manage Roles**, **Kick Members**,
+   **View Channels** and **Send Messages** (plus **Manage Channels** only if using
+   legacy channel hiding) → open the generated URL → **Add to Server**.
+4. Open **Bot → Privileged Gateway Intents** → enable **Server Members Intent**.
+5. Click **Check guild access & permissions** below and fix anything reported as
+   failed, using the **Invite / re-invite bot to your server** link if needed.
+
 Fields:
 
 - **Bot token** — from the Discord Developer Portal.
@@ -79,9 +93,15 @@ Checklist shown in this step:
 - Slash commands require the bot to be invited with the `bot` and
   `applications.commands` scopes.
 
-**Test Connection** performs a live gateway test (token, intents and guild access)
-and reports the result. See [Roles & channel access](/docs/roles-and-channels) for
-the role model.
+**Check guild access & permissions** runs as a background job that verifies the bot
+token, guild access, `applications.commands` scope guidance and required permissions,
+and renders pass/fail checks plus an invite / re-invite link. If Discord returns
+`401 Unauthorized`, copy a fresh token from the Developer Portal → **Bot** →
+**Reset Token**. If slash-command sync fails with `403 / 50001 Missing Access`, the
+bot is not in the configured guild or was invited without the
+`applications.commands` scope — re-invite it with both `bot` and
+`applications.commands` scopes. See [Roles & channel access](/docs/roles-and-channels)
+for the role model.
 
 ## Step 3 — Roles & Channel Access
 

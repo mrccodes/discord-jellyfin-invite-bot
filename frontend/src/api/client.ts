@@ -44,7 +44,7 @@ function errorMessageFrom(data: unknown, fallback: string): string {
   if (typeof data === "string" && data.trim()) return data.trim();
   if (data && typeof data === "object") {
     const record = data as Record<string, unknown>;
-    for (const key of ["detail", "error", "message", "errors"]) {
+    for (const key of ["detail", "error", "bot_error", "message", "errors"]) {
       const value = record[key];
       if (typeof value === "string" && value.trim()) return value.trim();
       if (Array.isArray(value) && value.length > 0) {

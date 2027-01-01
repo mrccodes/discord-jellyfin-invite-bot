@@ -522,6 +522,60 @@ async def test_setup_finish_starts_bot_and_clears_draft(
     assert state["checks"][0]["ok"] is True
 
 
+async def test_setup_finish_bot_startup_failure_clears_setup_complete(
+    repository: Repository, base_env: dict[str, str]
+) -> None:
+    runtime = await _make_runtime(repository, base_env)
+    wait_calls = 0
+
+    async def failing_wait() -> None:
+        nonlocal wait_calls
+        wait_calls += 1
+        runtime.bot_state = "error"
+        runtime.bot_error = (
+            "Discord rejected slash-command sync (403 / 50001 Missing Access): re-invite "
+            "with both `bot` and `applications.commands` scopes."
+        )
+
+    runtime.wait_for_bot_start = failing_wait  # type: ignore[attr-defined]
+    client = _client(runtime)
+    headers = {"X-CSRF-Token": _csrf(client)}
+    finish = client.post("/api/setup/finish", headers=headers)
+    assert finish.status_code == 422, finish.text
+    body = finish.json()
+    assert "ok" not in body
+    assert "50001 Missing Access" in body["detail"]
+    assert body["errors"] == [body["detail"]]
+    assert body["bot_state"] == "error"
+    assert body["bot_error"] == runtime.bot_error
+    assert wait_calls == 1
+    assert await runtime.config_store.get_internal("webui.setup_complete", False) is False
+    state = client.get("/api/setup/state").json()
+    assert state["draft"]["discord.guild_id"] == 111111111111111111
+
+
+async def test_setup_finish_success_waits_for_bot_start(
+    repository: Repository, base_env: dict[str, str]
+) -> None:
+    runtime = await _make_runtime(repository, base_env)
+    wait_calls = 0
+
+    async def successful_wait() -> None:
+        nonlocal wait_calls
+        wait_calls += 1
+        runtime.bot_state = "running"
+
+    runtime.wait_for_bot_start = successful_wait  # type: ignore[attr-defined]
+    client = _client(runtime)
+    headers = {"X-CSRF-Token": _csrf(client)}
+    finish = client.post("/api/setup/finish", headers=headers)
+    assert finish.status_code == 200, finish.text
+    body = finish.json()
+    assert body == {"ok": True, "setup_complete": True, "bot_state": "running"}
+    assert wait_calls == 1
+    assert await runtime.config_store.get_internal("webui.setup_complete") is True
+
+
 async def test_settings_grouped_view_update_bulk_and_errors(
     repository: Repository, base_env: dict[str, str]
 ) -> None:
@@ -931,6 +985,7 @@ async def test_system_status_counts_events_restart_and_logs(
     await repository.add_blocklist("5", "spammer", "reason", "admin", "2026-01-01")
     runtime.bot_state = "running"
     runtime.bot_running = True
+    runtime.bot_error = "previous startup failure"
     event = Event(
         id="evt_status_1",
         type="user.mapped",
@@ -957,6 +1012,7 @@ async def test_system_status_counts_events_restart_and_logs(
     assert body["setup_complete"] is False
     assert body["bot_running"] is True
     assert body["bot_state"] == "running"
+    assert body["bot_error"] == "previous startup failure"
     assert body["web_ui_port"] == 8701
     assert body["encryption"]["enabled"] is False
     assert body["counts"] == {

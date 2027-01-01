@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import type { JobRecord } from "../api/types";
-import { useJob } from "../hooks/useJob";
+import { JobRunError, useJob } from "../hooks/useJob";
 import { errorToMessage } from "../utils/format";
 import { useToast } from "./ToastProvider";
 
@@ -12,6 +12,7 @@ interface JobActionButtonProps {
   successMessage?: string;
   disabled?: boolean;
   className?: string;
+  inlineError?: boolean;
   onComplete?: (job: JobRecord) => void;
 }
 
@@ -22,6 +23,7 @@ export function JobActionButton({
   successMessage,
   disabled = false,
   className = "btn btn-secondary",
+  inlineError = true,
   onComplete,
 }: JobActionButtonProps) {
   const { runJob, job, running } = useJob();
@@ -36,7 +38,10 @@ export function JobActionButton({
       onComplete?.(result);
     } catch (caught) {
       const message = errorToMessage(caught);
-      setLastError(message);
+      if (caught instanceof JobRunError) {
+        onComplete?.(caught.job);
+      }
+      if (inlineError) setLastError(message);
       pushToast(message, "error");
     }
   };

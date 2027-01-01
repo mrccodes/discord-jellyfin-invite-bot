@@ -5,6 +5,44 @@ starting the bot, see [`--check-config`](#check-config) at the end.
 
 ## Discord
 
+### 401 Unauthorized: Invalid Discord bot token
+
+**Symptom:** startup or **Check guild access & permissions** reports
+`Invalid Discord bot token (401 Unauthorized)` or `Discord rejected the bot token`.
+
+**Fix:** in the Discord Developer Portal → your application → **Bot**, click
+**Reset Token**, copy the fresh token, and paste it into **Setup → Discord → Discord
+Bot Token**. Tokens are only shown once after resetting; do not keep using an old or
+revoked token. Save the wizard step, then run **Check guild access & permissions**
+again.
+
+### 403 / 50001 Missing Access during slash-command sync
+
+**Symptom:** after finishing setup the bot stops with
+`Discord rejected slash-command sync (403 / 50001 Missing Access)` or the check
+reports `Discord returned Missing Access (50001): the bot is not in guild <id> or
+lacks access.`
+
+**Cause:** the bot is not actually in the configured guild, or it was invited without
+the `applications.commands` scope (so Discord refuses `tree.sync`).
+
+**Fix:**
+
+1. In **Setup → Discord**, click **Check guild access & permissions**.
+2. Use the **Invite / re-invite bot to your server** link shown by the check (it
+   includes both the `bot` and `applications.commands` scopes and the required
+   permissions), then approve **Add to Server** for the correct guild.
+3. Confirm the configured **Guild ID** matches the server you invited the bot to
+   (Developer Mode → right-click server → **Copy Server ID**).
+4. Run **Check guild access & permissions** again; all checks should pass.
+5. Finish setup (or restart the bot from the Dashboard). Setup will not report
+   success while bot startup fails.
+
+You can also build the invite in Developer Portal → **OAuth2 → URL Generator** with
+scopes `bot` + `applications.commands`, and permissions **Manage Roles**, **Kick
+Members**, **View Channels**, **Send Messages** (plus **Manage Channels** only while
+using legacy channel hiding).
+
 ### Bot fails to start: Server Members Intent
 
 **Symptom:** the bot task stops with a message like

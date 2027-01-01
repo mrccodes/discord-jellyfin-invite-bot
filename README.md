@@ -174,14 +174,43 @@ operator documentation is in the UI under **Documentation** (`/docs`).
 
 ## Discord requirements
 
-- A Discord application invited with the `bot` and `applications.commands` scopes.
-- **Server Members Intent** enabled (Developer Portal → Bot → Privileged Gateway
-  Intents). It is required for startup, member events, auto-invite and blocklist
-  rejoin detection.
-- Bot permissions: **Manage Roles** (assign the onboarding role, then swap to the
-  member role after mapping; the bot's highest role must sit **above** both roles),
-  **Kick Members** for `/kick`, and access to the admin channel. **Manage Channels**
-  is only needed while using the legacy `HIDE_INVITE_CHANNEL` compatibility mode.
+Create and invite the bot in the Discord Developer Portal:
+
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications)
+   → **New Application**, name it `usherr`, and create it.
+2. Open the **Bot** tab → set the bot username to `usherr` → **Reset Token** and
+   **Copy** the token → paste it into **Setup → Discord → Discord Bot Token**.
+   Treat the token like a password; reset it if it leaks.
+3. Open **OAuth2 → URL Generator** → select the scopes `bot` and
+   `applications.commands` → select the bot permissions:
+   - **Manage Roles** (assign the onboarding role, then swap to the member role
+     after mapping; the bot's highest role must sit **above** both roles)
+   - **Kick Members** for `/kick`
+   - **View Channels** and **Send Messages**
+   - **Manage Channels** only while using the legacy `HIDE_INVITE_CHANNEL`
+     compatibility mode
+
+   Open the generated URL and click **Add to Server** to invite the bot.
+4. Open **Bot → Privileged Gateway Intents** and enable **Server Members Intent**.
+   It is required for startup, member events, auto-invite and blocklist rejoin
+   detection.
+5. In the Web UI, click **Setup → Discord → Check guild access & permissions**
+   (or the equivalent check on the Discord settings page). It verifies the token,
+   guild membership, slash-command scope and required permissions, and shows an
+   **Invite / re-invite bot to your server** link if anything needs fixing.
+
+Common errors:
+
+- **401 Unauthorized** — the bot token is wrong or stale. Copy a fresh token from
+  Developer Portal → your app → **Bot** → **Reset Token** and paste it in
+  **Setup → Discord**.
+- **403 / 50001 Missing Access** during slash-command sync — the bot is not in the
+  configured guild, or it was invited without the `applications.commands` scope.
+  Use **Check guild access & permissions** and re-invite with both `bot` and
+  `applications.commands` scopes.
+
+Other requirements:
+
 - Members must allow DMs from server members to receive invite links and notices.
 - Admin commands default to **Manage Server** (`default_permissions`), adjustable in
   Server Settings → Integrations.

@@ -104,6 +104,8 @@ export default function DashboardPage() {
   const [setup, setSetup] = useState<SetupState | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [restarting, setRestarting] = useState(false);
+  const [restartError, setRestartError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -122,6 +124,19 @@ export default function DashboardPage() {
     const interval = setInterval(() => void load(), 20_000);
     return () => clearInterval(interval);
   }, [load]);
+
+  const restartBot = async () => {
+    setRestarting(true);
+    setRestartError(null);
+    try {
+      await api.restartBot();
+      await load();
+    } catch (caught) {
+      setRestartError(errorToMessage(caught));
+    } finally {
+      setRestarting(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -153,6 +168,17 @@ export default function DashboardPage() {
     ? 100
     : Math.max(0, Math.min(100, Math.round((setupStep / 8) * 100)));
   const botRunning = Boolean(status?.bot_running);
+  const botState = status?.bot_state || "";
+  const botError =
+    typeof status?.bot_error === "string" && status.bot_error.trim()
+      ? status.bot_error
+      : null;
+  const botFailed = Boolean(botError) || ["error", "needs_intents"].includes(botState);
+  const botErrorMessage =
+    botError ||
+    (botState === "needs_intents"
+      ? "Server Members Intent is required but not enabled in the Discord Developer Portal (Bot -> Privileged Gateway Intents -> Server Members Intent)."
+      : `Discord bot failed to start (state: ${botState || "error"}).`);
   const port = status?.web_ui_port ?? 8701;
 
   return (
@@ -183,6 +209,28 @@ export default function DashboardPage() {
           <button type="button" className="btn btn-secondary btn-small" onClick={() => void load()}>
             Retry
           </button>
+        </div>
+      )}
+
+      {botFailed && (
+        <div className="banner banner-error" role="alert">
+          <div>
+            <strong>Discord bot problem:</strong> {botErrorMessage}
+            {restartError && <span> {restartError}</span>}
+          </div>
+          <div className="button-row">
+            <Link className="btn btn-secondary btn-small" to="/setup" state={{ step: 2 }}>
+              Open Discord setup
+            </Link>
+            <button
+              type="button"
+              className="btn btn-primary btn-small"
+              onClick={() => void restartBot()}
+              disabled={restarting}
+            >
+              {restarting ? "Restarting…" : "Restart bot"}
+            </button>
+          </div>
         </div>
       )}
 

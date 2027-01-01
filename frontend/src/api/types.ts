@@ -132,6 +132,7 @@ export interface SystemStatus {
   setup_complete?: boolean;
   bot_running?: boolean;
   bot_state?: string;
+  bot_error?: string | null;
   web_ui_port?: number;
   encryption?: EncryptionStatus | boolean | string;
   counts?: Record<string, number>;

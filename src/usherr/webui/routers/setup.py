@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 
 from ...config import ConfigError
 from ...settings_store import REQUIRED_SETTING_KEYS, SECRET_KEYS, SETTING_KEYS
@@ -190,12 +191,35 @@ async def finish_setup(
     if errors:
         return validation_error_response(errors)
 
-    await store.delete_internal(DRAFT_KEY)
     await store.set_internal(SETUP_COMPLETE_KEY, True)
     reload_settings = getattr(runtime, "reload_settings", None)
     if callable(reload_settings):
         await reload_settings()
+    wait_for_bot_start = getattr(runtime, "wait_for_bot_start", None)
+    if callable(wait_for_bot_start):
+        await wait_for_bot_start()
     bot_state = str(getattr(runtime, "bot_state", "stopped"))
+    bot_error = getattr(runtime, "bot_error", None)
+    if bot_state in ("error", "needs_intents") or bot_error:
+        await store.delete_internal(SETUP_COMPLETE_KEY)
+        message = (
+            str(bot_error) if bot_error else f"Discord bot failed to start (state: {bot_state})."
+        )
+        log.warning(
+            "setup finish failed to start Discord bot: bot_state=%s error=%s",
+            bot_state,
+            message,
+        )
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": message,
+                "errors": [message],
+                "bot_state": bot_state,
+                "bot_error": bot_error,
+            },
+        )
+    await store.delete_internal(DRAFT_KEY)
     log.info("setup finished via Web UI; bot_state=%s", bot_state)
     return {
         "ok": True,

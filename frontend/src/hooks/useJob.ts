@@ -14,6 +14,16 @@ const ACTIVE_STATUSES = new Set([
 
 const FAILED_STATUSES = new Set(["failed", "error", "cancelled", "canceled"]);
 
+export class JobRunError extends Error {
+  job: JobRecord;
+
+  constructor(message: string, job: JobRecord) {
+    super(message);
+    this.name = "JobRunError";
+    this.job = job;
+  }
+}
+
 export interface JobHandle {
   runJob: (kind: string, target?: unknown) => Promise<JobRecord>;
   pollJob: (id: string) => Promise<JobRecord>;
@@ -35,7 +45,7 @@ export function useJob(pollIntervalMs = 900): JobHandle {
       setJob(current);
     }
     if (current.error || FAILED_STATUSES.has(String(current.status))) {
-      throw new Error(current.error || `Job ${current.kind} failed`);
+      throw new JobRunError(current.error || `Job ${current.kind} failed`, current);
     }
     return current;
   }, [pollIntervalMs]);

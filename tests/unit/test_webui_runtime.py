@@ -349,6 +349,97 @@ async def test_bot_privileged_intents_and_login_errors(
         await runtime2.stop()
 
 
+async def test_friendly_bot_error_translations() -> None:
+    forbidden = discord.Forbidden(
+        SimpleNamespace(status=403, reason="Forbidden"),
+        {"code": 50001, "message": "Missing Access"},
+    )
+    message = runtime_module._friendly_bot_error(forbidden)
+    assert "50001 Missing Access" in message
+    assert "Check guild access & permissions" in message
+    assert "applications.commands" in message
+
+    unauthorized = discord.HTTPException(
+        SimpleNamespace(status=401, reason="Unauthorized"), "401: Unauthorized"
+    )
+    message = runtime_module._friendly_bot_error(unauthorized)
+    assert "401 Unauthorized" in message
+    assert "Reset Token" in message
+    assert "Reset Token" in runtime_module._friendly_bot_error(
+        discord.LoginFailure("Improper token has been passed.")
+    )
+
+    intents = discord.PrivilegedIntentsRequired(None)
+    assert "Server Members Intent" in runtime_module._friendly_bot_error(intents)
+
+    assert runtime_module._friendly_bot_error(RuntimeError("boom")) == "RuntimeError: boom"
+
+
+class RaisingForbiddenBot(FakeBotBase):
+    login_error = discord.Forbidden(
+        SimpleNamespace(status=403, reason="Forbidden"),
+        {"code": 50001, "message": "Missing Access"},
+    )
+
+
+class HangingLoginBot(FakeBotBase):
+    async def login(self, token: str) -> None:
+        await asyncio.Event().wait()
+
+
+async def test_bot_forbidden_50001_startup_sets_friendly_error(
+    base_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(monkeypatch, base_env)
+    RaisingForbiddenBot.instances = []
+    monkeypatch.setattr(runtime_module, "UsherrBot", RaisingForbiddenBot)
+    runtime = UsherrRuntime(load_bootstrap_settings())
+    await runtime.start()
+    try:
+        await runtime.config_store.set_internal("webui.setup_complete", True)
+        await runtime.reload_settings()
+        await runtime.wait_for_bot_start(timeout=2.0)
+        assert runtime.bot_state == "error"
+        assert runtime.bot_error and "50001 Missing Access" in runtime.bot_error
+        assert "applications.commands" in runtime.bot_error
+    finally:
+        await runtime.stop()
+
+
+async def test_wait_for_bot_start_returns_when_ready_or_timed_out(
+    base_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(monkeypatch, base_env)
+    LongRunningBot.instances = []
+    LongRunningBot.gate = asyncio.Event()
+    monkeypatch.setattr(runtime_module, "UsherrBot", LongRunningBot)
+    runtime = UsherrRuntime(load_bootstrap_settings())
+    await runtime.start()
+    try:
+        await runtime.config_store.set_internal("webui.setup_complete", True)
+        await runtime.start_bot()
+        await runtime.wait_for_bot_start(timeout=2.0)
+        assert runtime.bot_state == "running"
+        assert runtime._bot_ready.is_set()
+    finally:
+        await runtime.stop()
+
+    HangingLoginBot.instances = []
+    monkeypatch.setattr(runtime_module, "UsherrBot", HangingLoginBot)
+    runtime2 = UsherrRuntime(load_bootstrap_settings())
+    await runtime2.start()
+    try:
+        await runtime2.config_store.set_internal("webui.setup_complete", True)
+        await runtime2.start_bot()
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await runtime2.wait_for_bot_start(timeout=0.05)
+        assert loop.time() - started < 1.0
+        assert runtime2.bot_state == "starting"
+    finally:
+        await runtime2.stop()
+
+
 async def test_bot_creation_error_and_start_bot_requires_setup(
     base_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

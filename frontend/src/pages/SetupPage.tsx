@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 
 import { api } from "../api/client";
 import type {
@@ -85,7 +85,6 @@ const STEPS: StepDef[] = [
         help: "Optional. Restricts self-serve /invite to a single channel.",
       },
     ],
-    testJobs: [{ kind: "test_discord", label: "Test Discord connection" }],
   },
   {
     id: 3,
@@ -528,6 +527,8 @@ export default function SetupPage() {
   const [selectedLibraryIds, setSelectedLibraryIds] = useState<string[]>([]);
   const [discoverError, setDiscoverError] = useState<string | null>(null);
   const [wizarrVerified, setWizarrVerified] = useState(false);
+  const [discordCheck, setDiscordCheck] = useState<Record<string, unknown> | null>(null);
+  const location = useLocation();
 
   const hydrated = useRef(false);
   const initialValues = useRef<Record<string, unknown>>({});
@@ -539,7 +540,11 @@ export default function SetupPage() {
     if (showSpinner) setLoading(true);
     try {
       const state: SetupState = await api.getSetupState();
-      const nextStep = normalizeStep(state.step);
+      const navState = location.state as { step?: unknown } | null;
+      const queryStep = new URLSearchParams(location.search).get("step");
+      const requestedStep =
+        navState && navState.step !== undefined ? navState.step : queryStep;
+      const nextStep = normalizeStep(requestedStep ?? state.step);
       const draft =
         state.draft && typeof state.draft === "object" && !Array.isArray(state.draft)
           ? { ...(state.draft as Record<string, unknown>) }
@@ -585,7 +590,7 @@ export default function SetupPage() {
     } finally {
       if (showSpinner) setLoading(false);
     }
-  }, []);
+  }, [location.search, location.state]);
 
   useEffect(() => {
     void loadState();
@@ -696,6 +701,21 @@ export default function SetupPage() {
   const jumpToStep = (target: number) => {
     setFieldErrors({});
     setStep(Math.min(STEP_COUNT, Math.max(1, target)));
+  };
+
+  const handleDiscordCheckComplete = (completedJob: JobRecord) => {
+    const raw = completedJob.result;
+    const result: Record<string, unknown> =
+      raw && typeof raw === "object" && !Array.isArray(raw)
+        ? { ...(raw as Record<string, unknown>) }
+        : {};
+    if (typeof result.ok !== "boolean") {
+      result.ok = completedJob.status === "done";
+    }
+    if (!result.error && completedJob.error) {
+      result.error = completedJob.error;
+    }
+    setDiscordCheck(result);
   };
 
   const finishSetup = async () => {
@@ -1020,12 +1040,102 @@ export default function SetupPage() {
           {step === 2 && (
             <div className="wizard-step-content">
               <div className="info-card">
-                <h3>Permissions & intents checklist</h3>
+                <h3>Set up your Discord application</h3>
+                <ol className="checklist">
+                  <li>
+                    Open the Discord Developer Portal → <strong>New Application</strong> named{" "}
+                    <code>usherr</code>.
+                  </li>
+                  <li>
+                    Open the <strong>Bot</strong> tab → set the username to{" "}
+                    <code>usherr</code> → <strong>Reset Token</strong> / <strong>Copy</strong> →
+                    paste it into <strong>Discord Bot Token</strong> below.
+                  </li>
+                  <li>
+                    Open <strong>OAuth2 → URL Generator</strong> → select scopes{" "}
+                    <code>bot</code> + <code>applications.commands</code>; select permissions{" "}
+                    <code>Manage Roles</code>, <code>Kick Members</code>,{" "}
+                    <code>View Channels</code>, <code>Send Messages</code> (plus{" "}
+                    <code>Manage Channels</code> only if using legacy channel hiding) → open the
+                    generated URL → <strong>Add to Server</strong>.
+                  </li>
+                  <li>
+                    Open <strong>Bot → Privileged Gateway Intents</strong> → enable{" "}
+                    <strong>Server Members Intent</strong>.
+                  </li>
+                  <li>
+                    Click <strong>Check guild access &amp; permissions</strong> below.
+                  </li>
+                </ol>
+              </div>
+              <div className="info-card">
+                <h3>Permissions &amp; intents checklist</h3>
                 <ul className="checklist">
                   <li>Enable <strong>Server Members Intent</strong> in Discord Developer Portal → Bot → Privileged Gateway Intents.</li>
                   <li>Invite the bot with <code>Manage Roles</code>, <code>Kick Members</code>, <code>View Channels</code> and <code>Send Messages</code>.</li>
                   <li>Make sure the bot's role sits above the onboarding and member roles.</li>
                 </ul>
+              </div>
+              <div className="info-card">
+                <h3>Guild access &amp; permissions</h3>
+                <p className="help-text">
+                  Verifies the bot token, guild membership, slash-command scope and required
+                  permissions. Save the Discord fields above first so the check uses the latest
+                  values.
+                </p>
+                <div className="button-row">
+                  <JobActionButton
+                    kind="check_discord_guild"
+                    label="Check guild access & permissions"
+                    successMessage="Discord guild access and permissions check passed."
+                    inlineError={false}
+                    onComplete={handleDiscordCheckComplete}
+                  />
+                </div>
+                {discordCheck && discordCheck.ok === false && (
+                  <div className="banner banner-error" role="alert">
+                    <div>
+                      <strong>Discord check failed:</strong>{" "}
+                      {String(discordCheck.error || discordCheck.detail || "Unknown error")}
+                    </div>
+                  </div>
+                )}
+                {discordCheck &&
+                  Array.isArray(discordCheck.checks) &&
+                  (discordCheck.checks as Array<Record<string, unknown>>).length > 0 && (
+                    <ul className="checklist" aria-label="Discord check results">
+                      {(discordCheck.checks as Array<Record<string, unknown>>).map(
+                        (check, index) => {
+                          const passed = Boolean(check.ok);
+                          return (
+                            <li key={`discord-check-${index}`}>
+                              <span
+                                className={`badge ${passed ? "badge-success" : "badge-danger"}`}
+                              >
+                                {passed ? "Pass" : "Fail"}
+                              </span>{" "}
+                              <strong>{String(check.label || "Check")}</strong>
+                              {check.detail ? <> — {String(check.detail)}</> : null}
+                            </li>
+                          );
+                        },
+                      )}
+                    </ul>
+                  )}
+                {discordCheck &&
+                  typeof discordCheck.invite_url === "string" &&
+                  discordCheck.invite_url && (
+                    <p>
+                      <a
+                        className="btn btn-primary"
+                        href={discordCheck.invite_url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Invite / re-invite bot to your server
+                      </a>
+                    </p>
+                  )}
               </div>
             </div>
           )}

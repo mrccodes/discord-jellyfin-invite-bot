@@ -45,6 +45,34 @@ def _resolve_bot_class() -> Any:
     return candidate
 
 
+def _friendly_bot_error(exc: BaseException) -> str:
+    """Translate common Discord startup failures into actionable setup guidance."""
+    if isinstance(exc, discord.Forbidden) and getattr(exc, "code", None) == 50001:
+        return (
+            "Discord rejected slash-command sync (403 / 50001 Missing Access): the bot is "
+            "not in the configured guild or was invited without the `applications.commands` "
+            "scope. In Setup -> Discord, click 'Check guild access & permissions' and "
+            "re-invite with both `bot` and `applications.commands` scopes."
+        )
+    unauthorized_cls = getattr(discord, "Unauthorized", None)
+    is_unauthorized = (
+        (unauthorized_cls is not None and isinstance(exc, unauthorized_cls))
+        or isinstance(exc, discord.LoginFailure)
+        or (isinstance(exc, discord.HTTPException) and getattr(exc, "status", None) == 401)
+    )
+    if is_unauthorized:
+        return (
+            "Discord rejected the bot token (401 Unauthorized): copy a fresh token from "
+            "Developer Portal -> Bot -> Reset Token and paste it in Setup -> Discord."
+        )
+    if isinstance(exc, discord.PrivilegedIntentsRequired):
+        return (
+            "Server Members Intent is required but not enabled in the Discord "
+            "Developer Portal (Bot -> Privileged Gateway Intents -> Server Members Intent)."
+        )
+    return f"{type(exc).__name__}: {exc}"
+
+
 class RuntimeNotifier:
     """Notifier that delegates to the running Discord bot, or logs/no-ops."""
 
@@ -132,6 +160,7 @@ class UsherrRuntime:
         self.bot_task: asyncio.Task[None] | None = None
         self.bot_state: str = "stopped"
         self.bot_error: str | None = None
+        self._bot_ready: asyncio.Event = asyncio.Event()
         self._stop_event: asyncio.Event = asyncio.Event()
         self._stop_lock: asyncio.Lock = asyncio.Lock()
         self._server_task: asyncio.Task[None] | None = None
@@ -292,10 +321,12 @@ class UsherrRuntime:
 
     async def start_bot(self) -> None:
         if not await self.is_setup_complete():
+            self._bot_ready.clear()
             self.bot_state = "incomplete"
             return
         if self.bot_task is not None and not self.bot_task.done():
             return
+        self._bot_ready.clear()
         self.bot_state = "starting"
         self.bot_error = None
         try:
@@ -323,6 +354,7 @@ class UsherrRuntime:
         try:
             async with bot:
                 await bot.login(token)
+                self._bot_ready.set()
                 self.bot_state = "running"
                 self.bot_error = None
                 log.info("Discord bot connected and running")
@@ -331,24 +363,34 @@ class UsherrRuntime:
         except asyncio.CancelledError:
             self.bot_state = "stopped"
             raise
-        except discord.PrivilegedIntentsRequired:
+        except discord.PrivilegedIntentsRequired as exc:
             self.bot_state = "needs_intents"
-            self.bot_error = (
-                "Server Members Intent is required but not enabled in the Discord "
-                "Developer Portal (Bot -> Privileged Gateway Intents -> Server Members Intent)."
-            )
-            log.error(
-                "Discord rejected login: enable Server Members Intent in the Discord "
-                "Developer Portal -> your application -> Bot -> Privileged Gateway Intents, "
-                "then restart the bot."
-            )
+            self.bot_error = _friendly_bot_error(exc)
+            log.error("Discord bot failed to start: %s", self.bot_error)
         except Exception as exc:
             self.bot_state = "error"
-            self.bot_error = f"{type(exc).__name__}: {exc}"
-            log.exception("Discord bot task failed")
+            self.bot_error = _friendly_bot_error(exc)
+            log.error("Discord bot failed to start: %s", self.bot_error)
         finally:
             if self.bot_state == "running":
                 self.bot_state = "stopped"
+
+    async def wait_for_bot_start(self, timeout: float = 10.0) -> None:
+        """Wait briefly for the bot to log in or fail startup."""
+        bot_task = self.bot_task
+        if bot_task is None:
+            return
+        if self._bot_ready.is_set() or bot_task.done():
+            return
+        ready_waiter = asyncio.create_task(self._bot_ready.wait(), name="usherr-bot-ready-wait")
+        tasks: set[asyncio.Task[Any]] = {ready_waiter, bot_task}
+        try:
+            await asyncio.wait(tasks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            if not ready_waiter.done():
+                ready_waiter.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await ready_waiter
 
     async def stop_bot(self) -> None:
         task = self.bot_task

@@ -108,6 +108,7 @@ async def system_status(
         last_events.append(row)
 
     bot_state = str(getattr(runtime, "bot_state", "stopped"))
+    bot_error = getattr(runtime, "bot_error", None)
     bot_running = bool(getattr(runtime, "bot_running", bot_state == "running"))
     bootstrap = getattr(runtime, "bootstrap", None)
     web_ui_port = getattr(bootstrap, "web_ui_port", None)
@@ -119,6 +120,7 @@ async def system_status(
         "setup_complete": await runtime_setup_complete(runtime),
         "bot_running": bot_running,
         "bot_state": bot_state,
+        "bot_error": bot_error,
         "web_ui_port": int(web_ui_port),
         "encryption": encryption,
         "counts": counts,

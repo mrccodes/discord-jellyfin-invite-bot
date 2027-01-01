@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import aiohttp
+import discord
 import pytest
 from aioresponses import aioresponses
 
@@ -111,7 +112,32 @@ async def test_job_lifecycle_success_and_lookup(aiohttp_session, settings) -> No
         await manager.submit("not_a_kind")
 
 
-async def test_test_discord_success_and_failure_paths(aiohttp_session, settings) -> None:
+async def test_check_discord_guild_401_invalid_token(aiohttp_session, settings) -> None:
+    for kind in ("check_discord_guild", "test_discord"):
+        manager = JobManager(_runtime(settings, aiohttp_session))
+        with aioresponses() as mocked:
+            mocked.get(
+                "https://discord.com/api/v10/users/@me",
+                body="401: Unauthorized",
+                status=401,
+            )
+            job = await _wait(manager, await manager.submit(kind))
+        assert job["status"] == "failed"
+        result = job["result"]
+        assert result["ok"] is False
+        assert "Invalid Discord bot token (401 Unauthorized)" in result["error"]
+        assert "invite_url" in result and result["invite_url"] is None
+        assert result["checks"] == [
+            {
+                "label": "Bot token",
+                "ok": False,
+                "detail": "Discord rejected the token (401 Unauthorized).",
+            }
+        ]
+        assert job["error"] == result["error"]
+
+
+async def test_check_discord_guild_403_missing_access(aiohttp_session, settings) -> None:
     manager = JobManager(_runtime(settings, aiohttp_session))
     with aioresponses() as mocked:
         mocked.get(
@@ -119,31 +145,223 @@ async def test_test_discord_success_and_failure_paths(aiohttp_session, settings)
             payload={"id": "42", "username": "usherr-bot"},
             status=200,
         )
-        job = await _wait(manager, await manager.submit("test_discord"))
-    assert job["status"] == "done"
-    assert job["result"] == {"ok": True, "username": "usherr-bot", "bot_id": "42"}
+        mocked.get(
+            f"https://discord.com/api/v10/guilds/{settings.guild_id}",
+            payload={"message": "Missing Access", "code": 50001},
+            status=403,
+        )
+        job = await _wait(manager, await manager.submit("check_discord_guild"))
+    assert job["status"] == "failed"
+    result = job["result"]
+    assert result["ok"] is False
+    assert "Missing Access (50001)" in result["error"]
+    assert f"guild {settings.guild_id}" in result["error"]
+    assert "applications.commands" in result["error"]
+    assert result["guild_id"] == settings.guild_id
+    assert (
+        result["invite_url"]
+        == "https://discord.com/oauth2/authorize?client_id=42&scope=bot+applications.commands"
+        f"&permissions={discord.Permissions(view_channel=True, send_messages=True, manage_roles=True, kick_members=True).value}"
+    )
+    checks = {check["label"]: check for check in result["checks"]}
+    assert checks["Bot token"]["ok"] is True
+    assert checks["Guild membership/access"]["ok"] is False
 
+
+async def test_check_discord_guild_missing_permissions(aiohttp_session, settings) -> None:
+    manager = JobManager(_runtime(settings, aiohttp_session))
+    every_one_permissions = discord.Permissions(
+        view_channel=True, send_messages=True, manage_roles=True
+    ).value
     with aioresponses() as mocked:
         mocked.get(
             "https://discord.com/api/v10/users/@me",
-            body="401: Unauthorized",
-            status=401,
+            payload={"id": "42", "username": "usherr-bot"},
+            status=200,
         )
-        job = await _wait(manager, await manager.submit("test_discord"))
+        mocked.get(
+            f"https://discord.com/api/v10/guilds/{settings.guild_id}",
+            payload={
+                "id": str(settings.guild_id),
+                "name": "Test Guild",
+                "roles": [
+                    {"id": str(settings.guild_id), "permissions": str(every_one_permissions)},
+                    {"id": "999", "permissions": "0"},
+                ],
+            },
+            status=200,
+        )
+        mocked.get(
+            f"https://discord.com/api/v10/guilds/{settings.guild_id}/members/@me",
+            payload={"roles": ["999"]},
+            status=200,
+        )
+        job = await _wait(manager, await manager.submit("check_discord_guild"))
     assert job["status"] == "failed"
-    assert job["result"]["ok"] is False
-    assert "HTTP 401" in job["result"]["error"]
-    assert job["error"] == job["result"]["error"]
+    result = job["result"]
+    assert result["ok"] is False
+    assert "Kick Members" in result["error"]
+    assert "Manage Roles" not in result.get("missing_permissions", [])
+    assert result["missing_permissions"] == ["Kick Members"]
+    assert result["invite_url"].startswith("https://discord.com/oauth2/authorize?")
+    assert result["guild_id"] == settings.guild_id
+    checks = {check["label"]: check for check in result["checks"]}
+    assert checks["Bot token"]["ok"] is True
+    assert checks["Guild membership/access"]["ok"] is True
+    assert checks["applications.commands scope"]["ok"] is True
+    assert checks["Permission: View Channels"]["ok"] is True
+    assert checks["Permission: Send Messages"]["ok"] is True
+    assert checks["Permission: Manage Roles"]["ok"] is True
+    assert checks["Permission: Kick Members"]["ok"] is False
+    assert "Permission: Manage Channels" not in checks
 
+
+async def test_check_discord_guild_member_fallback_and_happy_path(
+    aiohttp_session, settings
+) -> None:
+    manager = JobManager(_runtime(settings, aiohttp_session))
+    full_permissions = discord.Permissions(
+        view_channel=True,
+        send_messages=True,
+        manage_roles=True,
+        kick_members=True,
+        manage_channels=True,
+    ).value
+    with aioresponses() as mocked:
+        mocked.get(
+            "https://discord.com/api/v10/users/@me",
+            payload={"id": "42", "username": "usherr-bot"},
+            status=200,
+        )
+        mocked.get(
+            f"https://discord.com/api/v10/guilds/{settings.guild_id}",
+            payload={
+                "id": str(settings.guild_id),
+                "name": "Test Guild",
+                "roles": [
+                    {"id": str(settings.guild_id), "permissions": str(full_permissions)},
+                    {"id": "999", "permissions": "0"},
+                ],
+            },
+            status=200,
+        )
+        mocked.get(
+            f"https://discord.com/api/v10/guilds/{settings.guild_id}/members/@me",
+            payload={"message": "Unknown Member", "code": 10007},
+            status=404,
+        )
+        mocked.get(
+            f"https://discord.com/api/v10/guilds/{settings.guild_id}/members/42",
+            payload={"roles": ["999"]},
+            status=200,
+        )
+        job = await _wait(manager, await manager.submit("check_discord_guild"))
+    assert job["status"] == "done"
+    result = job["result"]
+    assert result["ok"] is True
+    assert result["username"] == "usherr-bot"
+    assert result["bot_id"] == "42"
+    assert result["guild_id"] == settings.guild_id
+    assert result["guild_name"] == "Test Guild"
+    assert result["invite_url"] == (
+        "https://discord.com/oauth2/authorize?client_id=42&scope=bot+applications.commands"
+        f"&permissions={discord.Permissions(view_channel=True, send_messages=True, manage_roles=True, kick_members=True).value}"
+    )
+    labels = [check["label"] for check in result["checks"]]
+    assert "Bot token" in labels
+    assert "Guild membership/access" in labels
+    assert "applications.commands scope" in labels
+    assert "Permission: View Channels" in labels
+    assert "Permission: Send Messages" in labels
+    assert "Permission: Manage Roles" in labels
+    assert "Permission: Kick Members" in labels
+    assert "Permission: Manage Channels" not in labels
+    assert all(check["ok"] for check in result["checks"])
+
+
+async def test_check_discord_guild_legacy_hiding_requires_manage_channels(
+    aiohttp_session, make_settings
+) -> None:
+    settings = make_settings(legacy_hide_channels=(222,))
+    manager = JobManager(_runtime(settings, aiohttp_session))
+    with aioresponses() as mocked:
+        mocked.get(
+            "https://discord.com/api/v10/users/@me",
+            payload={"id": "42", "username": "usherr-bot"},
+            status=200,
+        )
+        mocked.get(
+            f"https://discord.com/api/v10/guilds/{settings.guild_id}",
+            payload={
+                "id": str(settings.guild_id),
+                "name": "Test Guild",
+                "roles": [
+                    {
+                        "id": str(settings.guild_id),
+                        "permissions": str(
+                            discord.Permissions(
+                                view_channel=True,
+                                send_messages=True,
+                                manage_roles=True,
+                                kick_members=True,
+                            ).value
+                        ),
+                    }
+                ],
+            },
+            status=200,
+        )
+        mocked.get(
+            f"https://discord.com/api/v10/guilds/{settings.guild_id}/members/@me",
+            payload={"roles": []},
+            status=200,
+        )
+        job = await _wait(manager, await manager.submit("check_discord_guild"))
+    assert job["status"] == "failed"
+    result = job["result"]
+    assert result["missing_permissions"] == ["Manage Channels"]
+    expected_perms = discord.Permissions(
+        view_channel=True,
+        send_messages=True,
+        manage_roles=True,
+        kick_members=True,
+        manage_channels=True,
+    ).value
+    assert f"permissions={expected_perms}" in result["invite_url"]
+
+
+async def test_check_discord_guild_without_guild_id_and_errors(
+    aiohttp_session, make_settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings = make_settings(guild_id=None)
+    manager = JobManager(_runtime(settings, aiohttp_session))
+    with aioresponses() as mocked:
+        mocked.get(
+            "https://discord.com/api/v10/users/@me",
+            payload={"id": "42", "username": "usherr-bot"},
+            status=200,
+        )
+        job = await _wait(manager, await manager.submit("check_discord_guild"))
+    assert job["status"] == "done"
+    result = job["result"]
+    assert result["ok"] is True
+    assert result["guild_id"] is None
+    assert result["invite_url"].startswith("https://discord.com/oauth2/authorize?")
+    assert any(
+        "No guild ID configured" in check["detail"] and "up to 1 hour" in check["detail"]
+        for check in result["checks"]
+    )
+
+    manager2 = JobManager(_runtime(make_settings(), aiohttp_session))
     with aioresponses() as mocked:
         mocked.get(
             "https://discord.com/api/v10/users/@me",
             exception=aiohttp.ClientError("network down"),
         )
-        job = await _wait(manager, await manager.submit("test_discord"))
+        job = await _wait(manager2, await manager2.submit("check_discord_guild"))
     assert job["status"] == "failed"
-    assert job["result"]["ok"] is False
     assert "ClientError" in job["result"]["error"]
+    assert "invite_url" in job["result"]
 
     with aioresponses() as mocked:
         mocked.get(
@@ -151,15 +369,18 @@ async def test_test_discord_success_and_failure_paths(aiohttp_session, settings)
             body="not json",
             status=200,
         )
-        job = await _wait(manager, await manager.submit("test_discord"))
+        job = await _wait(manager2, await manager2.submit("check_discord_guild"))
     assert job["status"] == "failed"
     assert "invalid JSON" in job["result"]["error"]
 
-    empty_settings = SimpleNamespace(**{**settings.__dict__, "discord_token": ""})
+    empty_settings = SimpleNamespace(**{**make_settings().__dict__, "discord_token": ""})
     manager_no_token = JobManager(_runtime(empty_settings, aiohttp_session))
-    job = await _wait(manager_no_token, await manager_no_token.submit("test_discord"))
+    with caplog.at_level("DEBUG", logger="usherr.webui.jobs"):
+        job = await _wait(manager_no_token, await manager_no_token.submit("test_discord"))
     assert job["status"] == "failed"
     assert job["result"]["ok"] is False
+    assert job["result"]["invite_url"] is None
+    assert "test-discord-token" not in caplog.text
 
 
 async def test_test_wizarr_success_and_failure(aiohttp_session, settings) -> None:
