@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -144,6 +145,7 @@ export default function UsersPage() {
   const [savingEdit, setSavingEdit] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<number | null>(null);
   const [togglingId, setTogglingId] = useState<number | null>(null);
+  const triggerRefs = useRef<Record<number, HTMLButtonElement | null>>({});
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -172,7 +174,10 @@ export default function UsersPage() {
       setOpenMenuId(null);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpenMenuId(null);
+      if (event.key === "Escape") {
+        triggerRefs.current[openMenuId]?.focus();
+        setOpenMenuId(null);
+      }
     };
     document.addEventListener("mousedown", closeIfOutside);
     document.addEventListener("click", closeIfOutside);
@@ -243,6 +248,7 @@ export default function UsersPage() {
   };
 
   const startEdit = (user: User) => {
+    if (togglingId === user.id) return;
     setOpenMenuId(null);
     setEditingId(user.id);
     setEditPermissions(user.is_admin ? [...ALL_PERMISSION_IDS] : [...user.permissions]);
@@ -421,9 +427,12 @@ export default function UsersPage() {
                             <button
                               type="button"
                               className="btn btn-ghost btn-small user-actions-trigger"
+                              ref={(node) => {
+                                triggerRefs.current[user.id] = node;
+                              }}
                               aria-label={`Actions for ${user.username}`}
-                              aria-haspopup="menu"
                               aria-expanded={menuOpen}
+                              aria-controls={`user-actions-menu-${user.id}`}
                               onClick={() =>
                                 setOpenMenuId((current) =>
                                   current === user.id ? null : user.id,
@@ -434,15 +443,16 @@ export default function UsersPage() {
                             </button>
                             {menuOpen && (
                               <div
+                                id={`user-actions-menu-${user.id}`}
                                 className="actions-menu"
-                                role="menu"
-                                aria-label={`Actions for ${user.username}`}
                               >
                                 <button
                                   type="button"
                                   className="actions-menu-item"
                                   onClick={() => startEdit(user)}
-                                  disabled={editingId === user.id}
+                                  disabled={
+                                    editingId === user.id || togglingId === user.id
+                                  }
                                 >
                                   Edit
                                 </button>
@@ -450,11 +460,17 @@ export default function UsersPage() {
                                   type="button"
                                   className="actions-menu-item"
                                   onClick={() => void toggleUserDisabled(user)}
-                                  disabled={lastAdmin || togglingId === user.id}
+                                  disabled={
+                                    lastAdmin ||
+                                    togglingId === user.id ||
+                                    editingId === user.id
+                                  }
                                   title={
-                                    lastAdmin
-                                      ? "Cannot disable the last active admin"
-                                      : undefined
+                                    editingId === user.id
+                                      ? "Close the editor first"
+                                      : lastAdmin
+                                        ? "Cannot disable the last active admin"
+                                        : undefined
                                   }
                                 >
                                   {user.disabled ? "Enable" : "Disable"}
@@ -463,11 +479,13 @@ export default function UsersPage() {
                                   type="button"
                                   className="actions-menu-item actions-menu-danger"
                                   onClick={() => void removeUser(user)}
-                                  disabled={lastAdmin}
+                                  disabled={lastAdmin || editingId === user.id}
                                   title={
-                                    lastAdmin
-                                      ? "Cannot delete the last active admin"
-                                      : undefined
+                                    editingId === user.id
+                                      ? "Close the editor first"
+                                      : lastAdmin
+                                        ? "Cannot delete the last active admin"
+                                        : undefined
                                   }
                                 >
                                   Delete

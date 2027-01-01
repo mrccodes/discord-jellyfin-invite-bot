@@ -1641,11 +1641,15 @@ input[type="checkbox"] {
 
 .users-table th {
   padding: 11px 16px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .users-table td {
   padding: 14px 16px;
   vertical-align: middle;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .users-table .actions-cell {
@@ -2168,7 +2172,12 @@ input[type="checkbox"] {
 }
 
 @media (max-width: 720px) {
-  .users-table-wrap {
-    overflow-x: auto;
+  .users-table th,
+  .users-table td {
+    padding: 8px 10px;
+  }
+
+  .users-table .user-edit-row td {
+    padding: 10px;
   }
 }

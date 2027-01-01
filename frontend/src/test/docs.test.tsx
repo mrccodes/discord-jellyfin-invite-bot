@@ -1,13 +1,13 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import DocsPage from "../pages/DocsPage";
 import { mockFetch } from "./fetchMock";
 
-function renderDocs() {
+function renderDocs(initialEntry = "/docs") {
   return render(
-    <MemoryRouter initialEntries={["/docs"]}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route path="/docs" element={<DocsPage />} />
         <Route path="/docs/:slug" element={<DocsPage />} />
@@ -30,6 +30,13 @@ This is **bold** text and a [commands link](/docs/commands).
 const COMMANDS_MARKDOWN = `# Commands
 
 Run \`/invite\` to get an invite.
+`;
+
+const WEBHOOKS_MARKDOWN = `# Webhooks
+
+## Response relay contract
+
+Delivery retries follow the relay contract.
 `;
 
 describe("Documentation rendering", () => {
@@ -98,5 +105,71 @@ describe("Documentation rendering", () => {
       await screen.findByRole("heading", { level: 1, name: "Commands" }),
     ).toBeInTheDocument();
     expect(screen.getByText("/invite")).toBeInTheDocument();
+  });
+
+  it("ignores a malformed URL fragment without crashing", async () => {
+    mockFetch((request) => {
+      if (request.method === "GET" && request.path === "/api/docs") {
+        return { body: [{ slug: "index", title: "Docs Home", section: "Getting Started" }] };
+      }
+      if (request.method === "GET" && request.path === "/api/docs/index") {
+        return { body: { title: "Docs Home", markdown: INDEX_MARKDOWN } };
+      }
+      return undefined;
+    });
+
+    renderDocs("/docs/index#100%");
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Welcome to usherr" }),
+    ).toBeInTheDocument();
+  });
+
+  it("scrolls to a deep-link heading once the docs index resolves", async () => {
+    let resolveDocs!: (value: { body: unknown }) => void;
+    const docsPromise = new Promise<{ body: unknown }>((resolve) => {
+      resolveDocs = resolve;
+    });
+    const { calls } = mockFetch((request) => {
+      if (request.method === "GET" && request.path === "/api/docs") {
+        return docsPromise;
+      }
+      if (request.method === "GET" && request.path === "/api/docs/webhooks") {
+        return { body: { title: "Webhooks", markdown: WEBHOOKS_MARKDOWN } };
+      }
+      return undefined;
+    });
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scrollIntoView,
+    });
+
+    renderDocs("/docs/webhooks#response-relay-contract");
+
+    await waitFor(() => {
+      expect(
+        calls.some((call) => call.method === "GET" && call.path === "/api/docs/webhooks"),
+      ).toBe(true);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(document.getElementById("response-relay-contract")).not.toBeInTheDocument();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveDocs({
+        body: [{ slug: "webhooks", title: "Webhooks", section: "Reference" }],
+      });
+    });
+
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Response relay contract" }),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+    });
   });
 });

@@ -227,13 +227,18 @@ export default function DocsPage() {
 
   useEffect(() => {
     const hash = location.hash.slice(1);
-    if (!hash || !markdown) return;
-    const id = decodeURIComponent(hash);
+    if (!hash || !markdown || docs.length === 0) return;
+    let id: string;
+    try {
+      id = decodeURIComponent(hash);
+    } catch {
+      return;
+    }
     const frame = requestAnimationFrame(() => {
       document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
     return () => cancelAnimationFrame(frame);
-  }, [location.hash, markdown, selectedSlug]);
+  }, [location.hash, markdown, selectedSlug, docs.length]);
   const isIndexDoc =
     selectedSlug === "index" || selectedSlug === "index.md" || (!routeSlug && selectedSlug === "index");
   const showDisclaimer =

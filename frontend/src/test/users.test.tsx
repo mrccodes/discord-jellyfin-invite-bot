@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
@@ -91,8 +91,17 @@ describe("Users page", () => {
     expect(within(table).getByText("Never")).toBeInTheDocument();
 
     const adminRow = within(table).getByText("admin").closest("tr")!;
-    fireEvent.click(within(adminRow).getByRole("button", { name: "Actions for admin" }));
-    const adminMenu = screen.getByRole("menu", { name: "Actions for admin" });
+    const adminTrigger = within(adminRow).getByRole("button", {
+      name: "Actions for admin",
+    });
+    expect(adminTrigger).toHaveAttribute("aria-expanded", "false");
+    expect(adminTrigger).toHaveAttribute("aria-controls", "user-actions-menu-1");
+    expect(adminTrigger).not.toHaveAttribute("aria-haspopup");
+    fireEvent.click(adminTrigger);
+    expect(adminTrigger).toHaveAttribute("aria-expanded", "true");
+    const adminMenu = document.getElementById("user-actions-menu-1")!;
+    expect(adminMenu).toBeInTheDocument();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     const adminDelete = within(adminMenu).getByRole("button", { name: "Delete" });
     expect(adminDelete).toBeDisabled();
     expect(adminDelete).toHaveAttribute("title", "Cannot delete the last active admin");
@@ -100,7 +109,8 @@ describe("Users page", () => {
     expect(adminDisable).toBeDisabled();
     expect(adminDisable).toHaveAttribute("title", "Cannot disable the last active admin");
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(document.getElementById("user-actions-menu-1")).not.toBeInTheDocument();
+    expect(adminTrigger).toHaveFocus();
 
     const addSection = screen.getByRole("region", { name: "Add user" });
     const readOnly = within(addSection).getByRole("button", { name: "Read-only" });
@@ -302,19 +312,20 @@ describe("Users page", () => {
 
     const viewerRow = within(table).getByText("viewer").closest("tr")!;
     const adminRow = within(table).getByText("admin").closest("tr")!;
-    fireEvent.click(within(viewerRow).getByRole("button", { name: "Actions for viewer" }));
-    expect(screen.getByRole("menu", { name: "Actions for viewer" })).toBeInTheDocument();
+    const viewerTrigger = within(viewerRow).getByRole("button", {
+      name: "Actions for viewer",
+    });
+    fireEvent.click(viewerTrigger);
+    expect(document.getElementById("user-actions-menu-2")).toBeInTheDocument();
 
     fireEvent.click(within(adminRow).getByRole("button", { name: "Actions for admin" }));
-    expect(screen.getByRole("menu", { name: "Actions for admin" })).toBeInTheDocument();
-    expect(
-      screen.queryByRole("menu", { name: "Actions for viewer" }),
-    ).not.toBeInTheDocument();
+    expect(document.getElementById("user-actions-menu-1")).toBeInTheDocument();
+    expect(document.getElementById("user-actions-menu-2")).not.toBeInTheDocument();
 
     fireEvent.mouseDown(document.body);
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(document.getElementById("user-actions-menu-1")).not.toBeInTheDocument();
 
-    fireEvent.click(within(viewerRow).getByRole("button", { name: "Actions for viewer" }));
+    fireEvent.click(viewerTrigger);
     fireEvent.click(screen.getByRole("button", { name: "Disable" }));
 
     await waitFor(() => {
@@ -323,7 +334,103 @@ describe("Users page", () => {
       );
       expect(put?.body).toEqual({ disabled: true });
     });
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(document.getElementById("user-actions-menu-2")).not.toBeInTheDocument();
+  });
+
+  it("keeps the toggle unavailable while editing and does not silently re-enable", async () => {
+    const disabledViewer = { ...VIEWER, disabled: true };
+    const { calls } = mockFetch((request) => {
+      if (request.method === "GET" && request.path === "/api/users") {
+        return { body: [ADMIN, disabledViewer] };
+      }
+      if (request.method === "PUT" && request.path === "/api/users/2") {
+        return { body: { ...disabledViewer, ...((request.body || {}) as object) } };
+      }
+      return undefined;
+    });
+    renderUsers();
+
+    const table = await screen.findByRole("table");
+    const viewerRow = within(table).getByText("viewer").closest("tr")!;
+    const viewerTrigger = within(viewerRow).getByRole("button", {
+      name: "Actions for viewer",
+    });
+    fireEvent.click(viewerTrigger);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+
+    const editHeading = await within(table).findByRole("heading", {
+      name: "Edit viewer",
+    });
+    const editPanel = editHeading.closest(".user-edit-panel") as HTMLElement;
+    expect(within(editPanel).getByLabelText(/Disabled/)).toBeChecked();
+
+    fireEvent.click(viewerTrigger);
+    const menu = document.getElementById("user-actions-menu-2")!;
+    const enable = within(menu).getByRole("button", { name: "Enable" });
+    const remove = within(menu).getByRole("button", { name: "Delete" });
+    expect(enable).toBeDisabled();
+    expect(enable).toHaveAttribute("title", "Close the editor first");
+    expect(remove).toBeDisabled();
+    expect(remove).toHaveAttribute("title", "Close the editor first");
+    fireEvent.click(enable);
+    expect(
+      calls.some((call) => call.method === "PUT" && call.path === "/api/users/2"),
+    ).toBe(false);
+
+    fireEvent.click(within(editPanel).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => {
+      const put = calls.find(
+        (call) => call.method === "PUT" && call.path === "/api/users/2",
+      );
+      expect(put?.body).toEqual({
+        disabled: true,
+        permissions: ["settings:read", "webhooks:read"],
+      });
+    });
+  });
+
+  it("prevents opening the editor while a toggle is in flight", async () => {
+    let resolvePut!: (value: { body: unknown }) => void;
+    const putPromise = new Promise<{ body: unknown }>((resolve) => {
+      resolvePut = resolve;
+    });
+    let viewerDisabled = false;
+    const { calls } = mockFetch((request) => {
+      if (request.method === "GET" && request.path === "/api/users") {
+        return { body: [ADMIN, { ...VIEWER, disabled: viewerDisabled }] };
+      }
+      if (request.method === "PUT" && request.path === "/api/users/2") {
+        return putPromise;
+      }
+      return undefined;
+    });
+    renderUsers();
+
+    const table = await screen.findByRole("table");
+    const viewerRow = within(table).getByText("viewer").closest("tr")!;
+    const viewerTrigger = within(viewerRow).getByRole("button", {
+      name: "Actions for viewer",
+    });
+    fireEvent.click(viewerTrigger);
+    fireEvent.click(screen.getByRole("button", { name: "Disable" }));
+
+    fireEvent.click(viewerTrigger);
+    const edit = screen.getByRole("button", { name: "Edit" });
+    expect(edit).toBeDisabled();
+    fireEvent.click(edit);
+    expect(
+      screen.queryByRole("heading", { name: "Edit viewer" }),
+    ).not.toBeInTheDocument();
+
+    viewerDisabled = true;
+    await act(async () => {
+      resolvePut({ body: { ...VIEWER, disabled: true } });
+    });
+    await waitFor(() => {
+      expect(
+        calls.filter((call) => call.method === "GET" && call.path === "/api/users").length,
+      ).toBeGreaterThan(1);
+    });
   });
 
   it("shows a server error banner when loading users fails", async () => {

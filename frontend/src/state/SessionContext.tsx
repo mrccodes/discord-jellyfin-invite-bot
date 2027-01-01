@@ -33,6 +33,10 @@ function isSessionEndpointStatusError(error: unknown): error is ApiError {
   return error instanceof ApiError && (error.status === 401 || error.status === 405);
 }
 
+function isUnauthorizedSessionError(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status === 401;
+}
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -48,8 +52,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } catch (caught) {
       if (isSessionEndpointStatusError(caught)) {
         // A stale bundle or reverse proxy can answer /api/session with 401/405
-        // during an upgrade. Re-read the session once, then fall back to the
-        // normal login/bootstrap gate instead of the "could not reach" screen.
+        // during an upgrade. Re-read the session once. Only 401 means the
+        // session is actually unauthenticated; a 405 keeps any existing session
+        // and surfaces the error instead.
         try {
           const retry = await api.getSession();
           setSession(retry);
@@ -57,7 +62,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           setError(null);
           return retry;
         } catch (retryCaught) {
-          if (isSessionEndpointStatusError(retryCaught)) {
+          if (isUnauthorizedSessionError(retryCaught)) {
             setSession(UNAUTHENTICATED_FALLBACK);
             setCsrfToken("");
             setError(null);
