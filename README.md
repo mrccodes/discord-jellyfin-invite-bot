@@ -9,7 +9,7 @@ port **8701**. usherr itself contains no VPN provider integrations.
 
 > [!NOTE]
 > **AI disclaimer:** The code in this project was written and tested by AI —
-> DeepSeek V4.1 Flash, GLM-5.2, and Hy4.1 Flash — with architecture review passes,
+> DeepSeek V4.1 Flash, GLM-5.3, and Hy4.1 Flash — with architecture review passes,
 > and hasn't been thoroughly reviewed or tested by hand. It works for my setup, but
 > it may have bugs or security issues, so please look it over before running it on
 > your own server.
