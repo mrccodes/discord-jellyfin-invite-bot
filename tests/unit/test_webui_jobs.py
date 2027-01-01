@@ -233,6 +233,52 @@ async def test_discover_wizarr_servers_and_libraries(aiohttp_session, settings) 
     assert job["result"]["libraries"] == []
 
 
+async def test_discover_wizarr_requires_url_and_api_key(aiohttp_session, settings) -> None:
+    missing_key = SimpleNamespace(**{**settings.__dict__, "wizarr_api_key": ""})
+    manager = JobManager(_runtime(missing_key, aiohttp_session))
+    job = await _wait(manager, await manager.submit("discover_wizarr_servers"))
+    assert job["status"] == "failed"
+    assert job["result"] == {
+        "ok": False,
+        "error": "Wizarr URL and API key must be configured and tested first.",
+    }
+    assert job["error"] == "Wizarr URL and API key must be configured and tested first."
+
+    missing_url = SimpleNamespace(**{**settings.__dict__, "wizarr_url": ""})
+    manager = JobManager(_runtime(missing_url, aiohttp_session))
+    job = await _wait(manager, await manager.submit("discover_wizarr_servers"))
+    assert job["status"] == "failed"
+    assert job["result"]["ok"] is False
+    assert "must be configured and tested first" in job["error"]
+
+
+async def test_discover_wizarr_reports_auth_and_unexpected_errors(
+    aiohttp_session, settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager = JobManager(_runtime(settings, aiohttp_session))
+    with aioresponses() as mocked:
+        mocked.get(
+            f"{settings.wizarr_url}/api/servers",
+            body="401: Unauthorized",
+            status=401,
+        )
+        job = await _wait(manager, await manager.submit("discover_wizarr_servers"))
+    assert job["status"] == "failed"
+    assert job["result"]["ok"] is False
+    assert job["error"].startswith("Wizarr discovery failed:")
+    assert "HTTP 401" in job["error"]
+    assert job["error"] == job["result"]["error"]
+
+    async def broken_http_json(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("unexpected boom")
+
+    monkeypatch.setattr(jobs_module, "http_json", broken_http_json)
+    job = await _wait(manager, await manager.submit("discover_wizarr_servers"))
+    assert job["status"] == "failed"
+    assert job["result"] == {"ok": False, "error": "Wizarr discovery failed: unexpected boom"}
+    assert job["error"] == job["result"]["error"]
+
+
 async def test_test_jellyfin_success_and_unexpected_response(aiohttp_session, settings) -> None:
     manager = JobManager(_runtime(settings, aiohttp_session))
     with aioresponses() as mocked:

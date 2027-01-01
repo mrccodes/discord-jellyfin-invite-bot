@@ -151,7 +151,7 @@ export default function DashboardPage() {
   const setupStep = setup?.step ?? 1;
   const setupProgress = setupComplete
     ? 100
-    : Math.max(0, Math.min(100, Math.round((setupStep / 7) * 100)));
+    : Math.max(0, Math.min(100, Math.round((setupStep / 8) * 100)));
   const botRunning = Boolean(status?.bot_running);
   const port = status?.web_ui_port ?? 8701;
 
@@ -208,7 +208,7 @@ export default function DashboardPage() {
                 {setupComplete
                   ? "usherr is configured and ready. Review services or add webhooks any time."
                   : setup
-                    ? `Setup wizard is at step ${setupStep} of 7. Progress autosaves as you go.`
+                    ? `Setup wizard is at step ${setupStep} of 8. Progress autosaves as you go.`
                     : "Finish the setup wizard to configure Discord and your media stack."}
               </p>
               <div className="button-row">

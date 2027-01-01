@@ -17,7 +17,7 @@ log = logging.getLogger("usherr.webui.setup")
 
 DRAFT_KEY = "webui.setup_draft"
 SETUP_COMPLETE_KEY = "webui.setup_complete"
-MAX_STEP = 7
+MAX_STEP = 8
 
 router = APIRouter(tags=["setup"])
 

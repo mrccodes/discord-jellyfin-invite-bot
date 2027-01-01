@@ -224,11 +224,24 @@ class JobManager:
 
     async def _discover_wizarr(self) -> dict[str, Any]:
         settings = await self._settings()
+        base = (settings.wizarr_url or "").strip()
+        api_key = (settings.wizarr_api_key or "").strip()
+        if not base or not api_key:
+            return {
+                "ok": False,
+                "error": "Wizarr URL and API key must be configured and tested first.",
+            }
         session = self._session()
-        headers = {"X-API-Key": settings.wizarr_api_key}
-        base = settings.wizarr_url
-        servers_data = await http_json(session, "GET", f"{base}/api/servers", headers=headers)
-        libraries_data = await http_json(session, "GET", f"{base}/api/libraries", headers=headers)
+        headers = {"X-API-Key": api_key}
+        try:
+            servers_data = await http_json(session, "GET", f"{base}/api/servers", headers=headers)
+            libraries_data = await http_json(
+                session, "GET", f"{base}/api/libraries", headers=headers
+            )
+        except ApiError as exc:
+            return {"ok": False, "error": f"Wizarr discovery failed: {exc}"}
+        except Exception as exc:
+            return {"ok": False, "error": f"Wizarr discovery failed: {exc}"}
         return {
             "ok": True,
             "servers": _normalize_id_name(servers_data, "servers"),

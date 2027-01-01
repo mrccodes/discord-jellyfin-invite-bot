@@ -113,8 +113,9 @@ const STEPS: StepDef[] = [
   },
   {
     id: 4,
-    title: "Wizarr",
-    subtitle: "Wizarr creates the self-service invitations your members redeem.",
+    title: "Wizarr connection",
+    subtitle:
+      "Confirm Wizarr is reachable and authorized before discovering servers and libraries.",
     fields: [
       {
         key: "wizarr.url",
@@ -142,6 +143,15 @@ const STEPS: StepDef[] = [
         envName: "WIZARR_API_KEY",
         help: "Wizarr → Settings → API Keys → Create API key.",
       },
+    ],
+    testJobs: [{ kind: "test_wizarr", label: "Test Wizarr connection" }],
+  },
+  {
+    id: 5,
+    title: "Wizarr servers & libraries",
+    subtitle:
+      "Choose which media servers and libraries Wizarr invitations grant access to.",
+    fields: [
       {
         key: "wizarr.server_ids",
         label: "Wizarr Server IDs",
@@ -149,7 +159,7 @@ const STEPS: StepDef[] = [
         required: true,
         envName: "WIZARR_SERVER_IDS",
         placeholder: "e.g. 1, 2",
-        help: "Comma-separated media server IDs to attach to invitations. Use Discover to find them automatically.",
+        help: "Use 'Scan Wizarr servers & libraries' above to find media server IDs automatically.",
       },
       {
         key: "wizarr.library_ids",
@@ -157,7 +167,7 @@ const STEPS: StepDef[] = [
         type: "list",
         envName: "WIZARR_LIBRARY_IDS",
         placeholder: "Optional comma-separated library IDs",
-        help: "Optional. Leave empty to use each server's defaults.",
+        help: "Optional. Use 'Scan Wizarr servers & libraries' above to find library IDs automatically, or leave empty to use each server's defaults.",
       },
       {
         key: "wizarr.expires_days",
@@ -199,10 +209,9 @@ const STEPS: StepDef[] = [
         help: "Allow invited users to access Live TV.",
       },
     ],
-    testJobs: [{ kind: "test_wizarr", label: "Test Wizarr connection" }],
   },
   {
-    id: 5,
+    id: 6,
     title: "Jellyfin",
     subtitle: "Jellyfin is the media server where accounts are created and access is managed.",
     fields: [
@@ -227,7 +236,7 @@ const STEPS: StepDef[] = [
     testJobs: [{ kind: "test_jellyfin", label: "Test Jellyfin connection" }],
   },
   {
-    id: 6,
+    id: 7,
     title: "Seerr & Questorr",
     subtitle: "Seerr handles requests; Questorr links Discord members to their Seerr accounts.",
     fields: [
@@ -280,7 +289,7 @@ const STEPS: StepDef[] = [
     ],
   },
   {
-    id: 7,
+    id: 8,
     title: "Onboarding Rules & Finish",
     subtitle: "Choose how invites and lifecycle limits behave, then start your bot.",
     fields: [
@@ -435,6 +444,40 @@ function validateFields(
   return errors;
 }
 
+interface DiscoveredItem {
+  id: string;
+  name: string;
+}
+
+function extractDiscovered(raw: unknown): DiscoveredItem[] {
+  if (!raw) return [];
+  if (!Array.isArray(raw)) {
+    if (typeof raw === "object") {
+      const record = raw as Record<string, unknown>;
+      for (const key of ["items", "results", "servers", "libraries"]) {
+        if (key in record) return extractDiscovered(record[key]);
+      }
+    }
+    return [];
+  }
+  const items: DiscoveredItem[] = [];
+  for (const item of raw) {
+    if (item && typeof item === "object") {
+      const record = item as Record<string, unknown>;
+      const rawId = record.id ?? record.server_id ?? record.library_id ?? record.value;
+      if (rawId === undefined || rawId === null || String(rawId) === "") continue;
+      const id = String(rawId);
+      const rawName = record.name ?? record.title;
+      const name = rawName === undefined || rawName === null ? "" : String(rawName).trim();
+      items.push({ id, name: name && name !== id ? name : "" });
+    } else if (item !== undefined && item !== null && String(item) !== "") {
+      const id = String(item);
+      items.push({ id, name: "" });
+    }
+  }
+  return items;
+}
+
 function extractIds(raw: unknown): string[] {
   if (!raw) return [];
   if (Array.isArray(raw)) {
@@ -479,9 +522,12 @@ export default function SetupPage() {
   const [finished, setFinished] = useState(false);
   const [legacyCleared, setLegacyCleared] = useState(false);
   const [keyCandidate, setKeyCandidate] = useState<string | null>(null);
-  const [discoverResult, setDiscoverResult] = useState<unknown>(null);
+  const [discoveredServers, setDiscoveredServers] = useState<DiscoveredItem[]>([]);
+  const [discoveredLibraries, setDiscoveredLibraries] = useState<DiscoveredItem[]>([]);
   const [selectedServerIds, setSelectedServerIds] = useState<string[]>([]);
   const [selectedLibraryIds, setSelectedLibraryIds] = useState<string[]>([]);
+  const [discoverError, setDiscoverError] = useState<string | null>(null);
+  const [wizarrVerified, setWizarrVerified] = useState(false);
 
   const hydrated = useRef(false);
   const initialValues = useRef<Record<string, unknown>>({});
@@ -524,6 +570,12 @@ export default function SetupPage() {
       setEncryption(state.encryption_status || {});
       setChecks(state.checks ?? null);
       setFieldErrors({});
+      setWizarrVerified(false);
+      setDiscoverError(null);
+      setDiscoveredServers([]);
+      setDiscoveredLibraries([]);
+      setSelectedServerIds([]);
+      setSelectedLibraryIds([]);
       hydrated.current = true;
       setSaveStatus("idle");
       setLoadError(null);
@@ -594,6 +646,9 @@ export default function SetupPage() {
   const currentStep = STEPS.find((item) => item.id === step) || STEPS[0];
 
   const setField = (key: string, value: unknown) => {
+    if (key === "wizarr.url" || key === "wizarr.api_key") {
+      setWizarrVerified(false);
+    }
     setValues((current) => ({ ...current, [key]: value }));
     setEditedKeys((current) => {
       const next = new Set(current);
@@ -644,7 +699,7 @@ export default function SetupPage() {
   };
 
   const finishSetup = async () => {
-    if (!validateStep(7)) {
+    if (!validateStep(STEP_COUNT)) {
       pushToast("Please fix the highlighted fields before finishing.", "error");
       return;
     }
@@ -658,7 +713,7 @@ export default function SetupPage() {
       await api.finishSetup();
       setFinished(true);
       setCompletedSteps((current) =>
-        current.includes(7) ? current : [...current, 7],
+        current.includes(STEP_COUNT) ? current : [...current, STEP_COUNT],
       );
       pushToast("Setup complete — starting the Discord bot.", "success");
     } catch (caught) {
@@ -691,22 +746,41 @@ export default function SetupPage() {
     pushToast("Discovery selection applied to the form.", "success");
   };
 
+  const clearDiscovery = () => {
+    setDiscoveredServers([]);
+    setDiscoveredLibraries([]);
+    setSelectedServerIds([]);
+    setSelectedLibraryIds([]);
+  };
+
   const runDiscover = async () => {
     try {
       const job: JobRecord = await discoverJob.runJob("discover_wizarr_servers", null);
-      setDiscoverResult(job.result ?? null);
       const result = (job.result || {}) as Record<string, unknown>;
-      const servers = Array.isArray(result.servers)
-        ? extractIds(result.servers)
+      if (job.status === "failed" || result.ok === false) {
+        const message = String(job.error || result.error || "Discovery failed");
+        setDiscoverError(message);
+        clearDiscovery();
+        pushToast(message, "error");
+        return;
+      }
+      const serversRaw = Array.isArray(result.servers)
+        ? result.servers
         : Array.isArray(job.result)
-          ? extractIds(job.result)
+          ? job.result
           : [];
-      const libraries = Array.isArray(result.libraries) ? extractIds(result.libraries) : [];
-      setSelectedServerIds(servers);
-      setSelectedLibraryIds(libraries);
+      const librariesRaw = Array.isArray(result.libraries) ? result.libraries : [];
+      setDiscoveredServers(extractDiscovered(serversRaw));
+      setDiscoveredLibraries(extractDiscovered(librariesRaw));
+      setSelectedServerIds(extractIds(serversRaw));
+      setSelectedLibraryIds(extractIds(librariesRaw));
+      setDiscoverError(null);
       pushToast("Discovery finished.", "success");
     } catch (caught) {
-      pushToast(errorToMessage(caught), "error");
+      const message = errorToMessage(caught);
+      setDiscoverError(message || "Discovery failed");
+      clearDiscovery();
+      pushToast(message, "error");
     }
   };
 
@@ -734,18 +808,8 @@ export default function SetupPage() {
     );
   }
 
-  const discoverResultRecord =
-    discoverResult && typeof discoverResult === "object"
-      ? (discoverResult as Record<string, unknown>)
-      : {};
-  const discoveredServers = Array.isArray(discoverResultRecord.servers)
-    ? extractIds(discoverResultRecord.servers)
-    : Array.isArray(discoverResult)
-      ? extractIds(discoverResult)
-      : [];
-  const discoveredLibraries = Array.isArray(discoverResultRecord.libraries)
-    ? extractIds(discoverResultRecord.libraries)
-    : [];
+  const wizarrReady =
+    wizarrVerified || Boolean(String(values["wizarr.server_ids"] || "").trim());
 
   const toggleId = (list: string[], id: string, setter: (next: string[]) => void) => {
     setter(list.includes(id) ? list.filter((item) => item !== id) : [...list, id]);
@@ -1010,40 +1074,78 @@ export default function SetupPage() {
             </div>
           )}
 
-          {step === 4 && (
+          {step === 5 && (
             <div className="wizard-step-content">
               <div className="info-card">
-                <h3>Auto-discover Wizarr servers & libraries</h3>
+                <h3>Scan Wizarr servers & libraries</h3>
                 <p className="help-text">
                   Runs as a background job and never blocks the wizard. Choose discovered IDs to
                   fill the form.
                 </p>
+                {!wizarrReady && (
+                  <div className="banner banner-warn" role="status">
+                    <div>
+                      <strong>Connection not confirmed.</strong> Confirm your Wizarr URL and API
+                      key on the previous step first.
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-small"
+                      onClick={() => jumpToStep(4)}
+                    >
+                      Go to Wizarr connection
+                    </button>
+                  </div>
+                )}
+                {wizarrReady && (
+                  <p>
+                    <span className="badge badge-success">Connection verified</span>
+                  </p>
+                )}
                 <div className="button-row">
                   <button
                     type="button"
-                    className="btn btn-secondary"
+                    className="btn btn-primary"
                     onClick={() => void runDiscover()}
-                    disabled={discoverJob.running}
+                    disabled={!wizarrReady || discoverJob.running}
                   >
-                    {discoverJob.running ? "Discovering…" : "Discover servers & libraries"}
+                    {discoverJob.running ? "Scanning…" : "Scan Wizarr servers & libraries"}
                   </button>
                   {discoverJob.running && <span className="job-status">Running discovery job…</span>}
                 </div>
+                {discoverError && (
+                  <div className="banner banner-error" role="alert">
+                    <div>
+                      <strong>Discovery failed:</strong> {discoverError}
+                      <p className="help-text">
+                        If this is an authentication or permission error (for example HTTP 401),
+                        re-test the Wizarr connection on step 4.
+                      </p>
+                    </div>
+                  </div>
+                )}
                 {(discoveredServers.length > 0 || discoveredLibraries.length > 0) && (
                   <div className="discover-results">
                     {discoveredServers.length > 0 && (
                       <div>
                         <h4>Servers</h4>
-                        {discoveredServers.map((id) => (
-                          <label key={`server-${id}`} className="checkbox-row">
+                        {discoveredServers.map((item) => (
+                          <label key={`server-${item.id}`} className="checkbox-row">
                             <input
                               type="checkbox"
-                              checked={selectedServerIds.includes(id)}
+                              checked={selectedServerIds.includes(item.id)}
                               onChange={() =>
-                                toggleId(selectedServerIds, id, setSelectedServerIds)
+                                toggleId(selectedServerIds, item.id, setSelectedServerIds)
                               }
                             />
-                            <span className="mono">Server {id}</span>
+                            {item.name ? (
+                              <>
+                                <span className="mono">{item.id}</span>{" "}
+                                <span>{item.name}</span>
+                              </>
+                            ) : (
+                              <span>Server {item.id}</span>
+                            )}
                           </label>
                         ))}
                       </div>
@@ -1051,16 +1153,23 @@ export default function SetupPage() {
                     {discoveredLibraries.length > 0 && (
                       <div>
                         <h4>Libraries</h4>
-                        {discoveredLibraries.map((id) => (
-                          <label key={`library-${id}`} className="checkbox-row">
+                        {discoveredLibraries.map((item) => (
+                          <label key={`library-${item.id}`} className="checkbox-row">
                             <input
                               type="checkbox"
-                              checked={selectedLibraryIds.includes(id)}
+                              checked={selectedLibraryIds.includes(item.id)}
                               onChange={() =>
-                                toggleId(selectedLibraryIds, id, setSelectedLibraryIds)
+                                toggleId(selectedLibraryIds, item.id, setSelectedLibraryIds)
                               }
                             />
-                            <span className="mono">Library {id}</span>
+                            {item.name ? (
+                              <>
+                                <span className="mono">{item.id}</span>{" "}
+                                <span>{item.name}</span>
+                              </>
+                            ) : (
+                              <span>Library {item.id}</span>
+                            )}
                           </label>
                         ))}
                       </div>
@@ -1199,7 +1308,7 @@ export default function SetupPage() {
             </div>
           )}
 
-          {step === 7 && (
+          {step === 8 && (
             <div className="info-card">
               <p className="help-text">
                 Optional: add outbound webhooks (VPN onboarding, offboarding, notifications) after
@@ -1218,6 +1327,15 @@ export default function SetupPage() {
                     kind={job.kind}
                     label={job.label}
                     successMessage={`${job.label} succeeded.`}
+                    onComplete={(completedJob) => {
+                      if (
+                        completedJob.kind === "test_wizarr" &&
+                        completedJob.status === "done"
+                      ) {
+                        setWizarrVerified(true);
+                        setDiscoverError(null);
+                      }
+                    }}
                   />
                 ))}
               </div>
