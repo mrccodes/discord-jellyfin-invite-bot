@@ -25,8 +25,7 @@ Short version: report bugs with logs, keep PRs focused, let CI pass.
 
 3. Push your branch and open a PR against `main`, describing what changed and why.
 
-Please write or carefully review your own code — unreviewed machine-generated PRs
-aren't a great fit here.
+Please write or carefully review your own code before opening a PR.
 
 ## Translations
 
