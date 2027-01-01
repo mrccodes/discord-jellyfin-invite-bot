@@ -13,7 +13,7 @@ Short version: report bugs with logs, keep PRs focused, let CI pass.
 
 ## Sending a PR
 
-1. Branch from `usherr` (not `main`) and keep the change small and focused.
+1. Branch from `main` and keep the change small and focused.
 2. Run the checks locally:
 
    ```bash
@@ -23,7 +23,7 @@ Short version: report bugs with logs, keep PRs focused, let CI pass.
    cd frontend && npm ci && npm test && npm run build
    ```
 
-3. Push your branch and open a PR against `usherr`, describing what changed and why.
+3. Push your branch and open a PR against `main`, describing what changed and why.
 
 Please write or carefully review your own code — unreviewed machine-generated PRs
 aren't a great fit here.

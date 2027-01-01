@@ -15,7 +15,7 @@ language packs. If you use tools to help, review and own the wording as a fluent
    work.
 2. **In-app docs:** copy a Markdown file in `src/usherr/webui/docs/`, name it
    `<slug>.<lang>.md` (for example `getting-started.es.md`), translate it, and open a PR
-   against `usherr`. It will show up automatically in the Documentation section.
+   against `main`. It will show up automatically in the Documentation section.
 3. **UI strings:** UI text is still inline in `frontend/src/` — comment on your issue and
    we'll coordinate the string catalog with you before you start.
 
