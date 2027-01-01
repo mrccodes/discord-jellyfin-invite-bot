@@ -1,6 +1,6 @@
 # Setup walkthrough
 
-The setup wizard has seven steps. Each step has inline "Where do I find this?" help,
+The setup wizard has eight steps (Wizarr connection and server/library discovery are separate steps). Each step has inline "Where do I find this?" help,
 plain-English labels, and validation. **Test Connection** runs as a background job
 and reports its result inline, so it never blocks the wizard or times out behind a
 reverse proxy. Every field autosaves as a draft, so you can close the tab, reload, or

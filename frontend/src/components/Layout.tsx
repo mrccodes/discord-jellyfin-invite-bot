@@ -14,6 +14,7 @@ const NAV_ITEMS = [
   { to: "/webhooks", label: "Webhooks", icon: "🔗", end: false },
   { to: "/security", label: "Security", icon: "🔐", end: false },
   { to: "/docs", label: "Documentation", icon: "📚", end: false },
+  { to: "/translate", label: "Translate", icon: "🌐", end: true },
   { to: "/advanced", label: "Advanced", icon: "⚙️", end: false },
 ];
 

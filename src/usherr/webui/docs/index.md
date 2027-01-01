@@ -22,7 +22,7 @@ live in the app. Only a few bootstrap variables belong in `.env` (see
 - [Getting started](/docs/getting-started) — Dockge/Compose quick start, data
   directory ownership, the optional encryption key, and how the Web UI boots before
   the bot.
-- [Setup walkthrough](/docs/setup-walkthrough) — every field in the 7-step wizard,
+- [Setup walkthrough](/docs/setup-walkthrough) — every field in the 8-step wizard,
   where to find each key and ID, and what Test Connection checks.
 - [Roles & channel access](/docs/roles-and-channels) — the role swap model
   (onboarding role → member role), Discord channel permission recipes, and the
@@ -44,13 +44,15 @@ live in the app. Only a few bootstrap variables belong in `.env` (see
 - [Upgrading from the original bot (`main`)](/docs/upgrade) — how the original
   `bot.py` env vars, `state.json` and `HIDE_INVITE_CHANNEL` are handled when moving
   to v2.
+- [Translate](/translate) — help add usherr in your language (human translations
+  preferred); also available at [Translations](/docs/translations).
 
 ## What's new in v2
 
 - **Database-backed settings.** Environment variables from the original bot seed the
   new `settings` table once and pre-fill the UI; after that, the UI is the source of
   truth.
-- **Web UI on port 8701.** A 7-step setup wizard, grouped settings, live connection
+- **Web UI on port 8701.** An 8-step setup wizard, grouped settings, live connection
   tests, the `/webhooks` manager and these docs. The bot starts and restarts
   in-process once configuration is complete.
 - **Role-based channel access.** Members get an onboarding role on join and are

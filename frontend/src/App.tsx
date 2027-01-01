@@ -14,6 +14,7 @@ import LifecyclePage from "./pages/LifecyclePage";
 import MediaStackPage from "./pages/MediaStackPage";
 import SecurityPage from "./pages/SecurityPage";
 import SetupPage from "./pages/SetupPage";
+import TranslatePage from "./pages/TranslatePage";
 import WebhooksPage from "./pages/WebhooksPage";
 
 function PasscodeGate() {
@@ -130,6 +131,7 @@ export function AppRoutes() {
         <Route path="/security" element={<SecurityPage />} />
         <Route path="/docs" element={<DocsPage />} />
         <Route path="/docs/:slug" element={<DocsPage />} />
+        <Route path="/translate" element={<TranslatePage />} />
         <Route path="/advanced" element={<AdvancedPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

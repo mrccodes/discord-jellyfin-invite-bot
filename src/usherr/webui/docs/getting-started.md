@@ -175,7 +175,7 @@ http://<host>:8701
 (or whichever port you set in `WEB_UI_PORT`).
 
 The Web UI comes up even with an empty `.env` and an empty `/data` directory. Walk
-through the 7-step [Setup walkthrough](/docs/setup-walkthrough) and click
+through the 8-step [Setup walkthrough](/docs/setup-walkthrough) and click
 **Finish Setup & Start Bot**. From then on, saving Discord-affecting settings from
 the UI gracefully restarts the Discord bot in-process.
 

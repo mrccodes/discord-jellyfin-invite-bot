@@ -22,7 +22,7 @@ port **8701**. usherr itself contains no VPN provider integrations.
 
 Configuration lives in the Web UI; `.env` only holds a few bootstrap values. The
 container boots the UI first on port
-[**8701**](https://en.wikipedia.org/wiki/8701), then the 7-step setup wizard collects
+[**8701**](https://en.wikipedia.org/wiki/8701), then the 8-step setup wizard collects
 your Discord and media-stack settings and starts the bot in-process.
 
 `compose.yaml` in this repo is Dockge-ready:
@@ -268,6 +268,24 @@ then tag and push the tag (`git tag v2.0.1 && git push origin v2.0.1`). You can 
 and test a release candidate from a feature branch before merging to `main` and
 moving `:latest`. No PyPI publishing is configured; distribution is the GHCR image
 and GitHub Release assets.
+
+## Credits
+
+Thanks to [@Gasi-Code](https://github.com/Gasi-Code) for recommending the generic
+outbound webhook feature that became usherr's VPN onboarding/offboarding support.
+
+## Contributing & translations
+
+Found a bug? [Open an issue](https://github.com/mrccodes/discord-jellyfin-invite-bot/issues)
+with your version, deploy method, steps to reproduce, and redacted logs. Pull requests
+are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the short version (branch from
+`usherr`, run the checks, keep PRs focused).
+
+Want to help in another language? usherr ships English only today and we prefer
+**human-written translations** (no raw machine-translated dumps or AI-generated language
+packs). See the
+**Translate** page in the Web UI (`/translate`) or
+[translations.md](src/usherr/webui/docs/translations.md).
 
 ## Development and tests
 
