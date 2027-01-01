@@ -66,7 +66,7 @@ jobs:
           pkg_version=$(sed -n 's/^__version__ = "\([^"]*\)"/\1/p' src/usherr/__init__.py)
           tag_version="${GITHUB_REF_NAME#v}"
           echo "tag=$tag_version package=$pkg_version"
-          if [ "$pkg_version" != "$tag_version" ]; then
+          if [ "$pkg_version" != "$tag_version" ] && [ "$pkg_version" != "${tag_version%%-*}" ]; then
             echo "::error::Tag v${tag_version} does not match __version__ ${pkg_version}" >&2
             exit 1
           fi
