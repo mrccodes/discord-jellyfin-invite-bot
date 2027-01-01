@@ -1,14 +1,26 @@
-"""Session, CSRF and optional passcode endpoints."""
+"""Session, login, bootstrap, logout and password endpoints."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
-from ..auth import SessionManager, require_csrf
-from ..schemas import PasscodeRequest
+from ..auth import (
+    COOKIE_NAME,
+    BootstrapConflictError,
+    SessionManager,
+    hash_password,
+    require_auth,
+    require_csrf,
+    validate_password,
+    verify_password,
+)
+from ..schemas import BootstrapRequest, LoginRequest, PasswordChangeRequest
 from . import get_runtime
+
+log = logging.getLogger("usherr.webui.session")
 
 router = APIRouter(tags=["session"])
 
@@ -19,72 +31,81 @@ def _manager(request: Request) -> SessionManager:
     return manager
 
 
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client is not None else "unknown"
+
+
 async def _session_payload(
-    manager: SessionManager, sid: str, exp: int, *, authenticated: bool
+    manager: SessionManager,
+    *,
+    session: dict[str, Any] | None,
+    bootstrapped: bool | None = None,
 ) -> dict[str, Any]:
+    if bootstrapped is None:
+        bootstrapped = await manager.bootstrapped()
     return {
-        "authenticated": authenticated,
-        "csrf_token": manager.csrf_token(sid),
+        "authenticated": session is not None,
+        "bootstrapped": bootstrapped,
         "setup_complete": await manager.setup_complete(),
-        "expires_at": manager.expires_at(exp),
+        "csrf_token": session["csrf_token"] if session is not None else "",
+        "user": session["user"] if session is not None else None,
+        "expires_at": session["expires_at"] if session is not None else None,
     }
 
 
 @router.get("/session")
 async def get_session(request: Request, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
     manager = _manager(request)
-    resolved = await manager.resolve_session(request, response)
-    return {
-        "authenticated": resolved["authenticated"],
-        "csrf_token": resolved["csrf_token"],
-        "setup_complete": resolved["setup_complete"],
-        "expires_at": resolved["expires_at"],
-    }
+    session = await manager.get_current(request)
+    bootstrapped = await manager.bootstrapped()
+    if session is not None:
+        manager.set_cookie(response, str(session["sid"]), secure=manager.needs_secure(request))
+    elif request.cookies.get(COOKIE_NAME):
+        manager.clear_cookie(response)
+    return await _session_payload(manager, session=session, bootstrapped=bootstrapped)
 
 
-@router.post("/session/passcode")
-async def set_or_verify_passcode(
-    payload: PasscodeRequest, request: Request, response: Response
+@router.post("/auth/bootstrap")
+async def bootstrap_admin(
+    payload: BootstrapRequest, request: Request, response: Response
 ) -> dict[str, Any]:
     manager = _manager(request)
-    passcode = payload.passcode
-    token = manager.get_session_token(request)
-    sid: str | None = str(token["sid"]) if token else None
-    passcode_set = await manager.is_passcode_set()
-    provided_csrf = request.headers.get("X-CSRF-Token")
-
-    if not passcode_set:
-        if sid is None:
-            raise HTTPException(status_code=401, detail="No session")
-        if not manager.check_csrf(sid, provided_csrf):
-            raise HTTPException(status_code=403, detail="Invalid CSRF token")
-        if not passcode or not passcode.strip():
-            raise HTTPException(status_code=422, detail="Passcode must not be empty")
-        await manager.set_passcode(passcode)
-        await manager.mark_authenticated(sid)
-        exp = manager.set_cookie(response, sid)
-        return await _session_payload(manager, sid, exp, authenticated=True)
-
-    if sid is not None and await manager.is_authenticated_sid(sid):
-        if not manager.check_csrf(sid, provided_csrf):
-            raise HTTPException(status_code=403, detail="Invalid CSRF token")
-        if not passcode or not passcode.strip():
-            raise HTTPException(status_code=422, detail="Passcode must not be empty")
-        await manager.set_passcode(passcode)
-        await manager.mark_authenticated(sid)
-        exp = manager.set_cookie(response, sid)
-        return await _session_payload(manager, sid, exp, authenticated=True)
-
-    # Locked session: verify the supplied passcode and rotate the session id.
-    if not await manager.verify_passcode(passcode):
-        raise HTTPException(status_code=401, detail="Invalid passcode")
-    new_sid = manager.new_session_id()
-    await manager.mark_authenticated(new_sid)
-    exp = manager.set_cookie(response, new_sid)
-    return await _session_payload(manager, new_sid, exp, authenticated=True)
+    ip = _client_ip(request)
+    if manager.login_rate_limited(ip):
+        raise HTTPException(status_code=429, detail="Too many failed attempts. Try again later.")
+    try:
+        user = await manager.create_admin(payload.username, payload.password)
+    except BootstrapConflictError as exc:
+        raise HTTPException(status_code=409, detail="Web UI is already bootstrapped") from exc
+    except ValueError as exc:
+        manager.record_login_failure(ip)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    manager.clear_login_failures(ip)
+    sid, _csrf = await manager.create_session(int(user["id"]))
+    manager.set_cookie(response, sid, secure=manager.needs_secure(request))
+    session = await manager.get_session(sid)
+    return await _session_payload(manager, session=session, bootstrapped=True)
 
 
-@router.post("/session/logout")
+@router.post("/auth/login")
+async def login(payload: LoginRequest, request: Request, response: Response) -> dict[str, Any]:
+    manager = _manager(request)
+    ip = _client_ip(request)
+    if manager.login_rate_limited(ip):
+        raise HTTPException(status_code=429, detail="Too many failed attempts. Try again later.")
+    user = await manager.authenticate(payload.username, payload.password)
+    if user is None:
+        manager.record_login_failure(ip)
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+    manager.clear_login_failures(ip)
+    sid, _csrf = await manager.create_session(int(user["id"]))
+    manager.set_cookie(response, sid, secure=manager.needs_secure(request))
+    session = await manager.get_session(sid)
+    return await _session_payload(manager, session=session)
+
+
+@router.post("/auth/logout")
 async def logout(
     request: Request,
     response: Response,
@@ -92,6 +113,29 @@ async def logout(
 ) -> dict[str, Any]:
     manager = _manager(request)
     if sid:
-        await manager.unmark_authenticated(sid)
+        await manager.revoke_session(sid)
     manager.clear_cookie(response)
+    return {"ok": True}
+
+
+@router.post("/auth/password")
+async def change_password(
+    payload: PasswordChangeRequest,
+    request: Request,
+    sid: str = Depends(require_csrf),
+) -> dict[str, Any]:
+    manager = _manager(request)
+    session = await require_auth(request)
+    user_id = int(session["user_id"])
+    raw_user = await manager.repo.get_webui_user(user_id)
+    encoded = raw_user.get("password_hash") if raw_user is not None else None
+    if not verify_password(payload.current_password, encoded if isinstance(encoded, str) else None):
+        raise HTTPException(status_code=401, detail="Current password is incorrect")
+    try:
+        new_password = validate_password(payload.new_password)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await manager.repo.update_webui_user(user_id, password_hash=hash_password(new_password))
+    await manager.repo.delete_webui_sessions_for_user(user_id, exclude_id=sid)
+    log.info("audit: user '%s' changed their password", session["user"]["username"])
     return {"ok": True}

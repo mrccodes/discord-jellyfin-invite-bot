@@ -7,6 +7,9 @@ import type {
   SettingsResponse,
   SetupState,
   SystemStatus,
+  User,
+  UserCreateInput,
+  UserUpdateInput,
   WebhookInput,
   WebhookRecord,
 } from "./types";
@@ -154,12 +157,31 @@ function unwrapList<T>(data: unknown, keys: string[]): T[] {
 
 export const api = {
   getSession: () => apiRequest<SessionInfo>("/api/session"),
-  setPasscode: (passcode: string) =>
-    apiRequest<SessionInfo>("/api/session/passcode", {
+  bootstrapAdmin: (username: string, password: string) =>
+    apiRequest<SessionInfo>("/api/auth/bootstrap", {
       method: "POST",
-      body: { passcode },
+      body: { username, password },
     }),
-  logout: () => apiRequest<unknown>("/api/session/logout", { method: "POST" }),
+  login: (username: string, password: string) =>
+    apiRequest<SessionInfo>("/api/auth/login", {
+      method: "POST",
+      body: { username, password },
+    }),
+  logout: () => apiRequest<unknown>("/api/auth/logout", { method: "POST" }),
+  changePassword: (current_password: string, new_password: string) =>
+    apiRequest<unknown>("/api/auth/password", {
+      method: "POST",
+      body: { current_password, new_password },
+    }),
+
+  listUsers: async () =>
+    unwrapList<User>(await apiRequest<unknown>("/api/users"), ["users", "items"]),
+  createUser: (input: UserCreateInput) =>
+    apiRequest<User>("/api/users", { method: "POST", body: input }),
+  updateUser: (id: number, input: UserUpdateInput) =>
+    apiRequest<User>(`/api/users/${id}`, { method: "PUT", body: input }),
+  deleteUser: (id: number) =>
+    apiRequest<unknown>(`/api/users/${id}`, { method: "DELETE" }),
 
   getSetupState: () => apiRequest<SetupState>("/api/setup/state"),
   saveSetupDraft: (step: number, values: Record<string, unknown>) =>

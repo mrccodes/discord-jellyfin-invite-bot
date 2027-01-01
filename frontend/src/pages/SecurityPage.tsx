@@ -1,52 +1,16 @@
-import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 
-import { api } from "../api/client";
 import { EncryptionBadge, SettingsGroup } from "../components/SettingsGroup";
 import { JobActionButton } from "../components/JobActionButton";
-import { useToast } from "../components/ToastProvider";
 import { useSettingsData } from "../hooks/useSettingsData";
-import { errorToMessage } from "../utils/format";
 import { envSeededFrom, groupEntries } from "../utils/settings";
 
 export default function SecurityPage() {
   const { data, loading, error, reload } = useSettingsData();
-  const { pushToast } = useToast();
-  const [passcode, setPasscode] = useState("");
-  const [confirmPasscode, setConfirmPasscode] = useState("");
-  const [passcodeError, setPasscodeError] = useState<string | null>(null);
-  const [savingPasscode, setSavingPasscode] = useState(false);
 
   const entries = groupEntries(data, "webui");
   const envSeeded = envSeededFrom(data);
   const encryption = data?.encryption_status || {};
-
-  const submitPasscode = async (event: FormEvent) => {
-    event.preventDefault();
-    setPasscodeError(null);
-    const next = passcode.trim();
-    if (!next) {
-      setPasscodeError("Enter a passcode first.");
-      return;
-    }
-    if (next !== confirmPasscode.trim()) {
-      setPasscodeError("The passcodes do not match.");
-      return;
-    }
-    setSavingPasscode(true);
-    try {
-      await api.setPasscode(next);
-      setPasscode("");
-      setConfirmPasscode("");
-      pushToast("Web UI passcode updated.", "success");
-    } catch (caught) {
-      const message = errorToMessage(caught);
-      setPasscodeError(message);
-      pushToast(message, "error");
-    } finally {
-      setSavingPasscode(false);
-    }
-  };
 
   return (
     <div className="page">
@@ -127,55 +91,19 @@ export default function SecurityPage() {
         </section>
       </div>
 
-      <section className="card info-card" aria-labelledby="passcode-heading">
-        <h2 id="passcode-heading">Optional Web UI passcode</h2>
+      <section className="card info-card" aria-labelledby="accounts-heading">
+        <h2 id="accounts-heading">Web UI users and sessions</h2>
         <p className="muted">
-          The Web UI is protected by a long-lived session cookie. You can add an optional passcode
-          that is requested when a new session starts. There is no idle timeout, so a long setup or
-          an overnight browser tab will not log you out.
+          Every Web UI account signs in with its own username and password. Sessions are stored on
+          the server with a 30-day sliding expiry and there is no idle timeout, so a long setup or
+          overnight browser tab will not log you out. Use <strong>Sign out</strong> in the sidebar
+          to end a session immediately.
         </p>
-        <form className="passcode-form" onSubmit={(event) => void submitPasscode(event)}>
-          <div className="field">
-            <label className="setting-label" htmlFor="security-passcode">
-              New passcode
-            </label>
-            <input
-              id="security-passcode"
-              className="input"
-              type="password"
-              value={passcode}
-              onChange={(event) => setPasscode(event.target.value)}
-              autoComplete="new-password"
-            />
-          </div>
-          <div className="field">
-            <label className="setting-label" htmlFor="security-passcode-confirm">
-              Confirm passcode
-            </label>
-            <input
-              id="security-passcode-confirm"
-              className="input"
-              type="password"
-              value={confirmPasscode}
-              onChange={(event) => setConfirmPasscode(event.target.value)}
-              autoComplete="new-password"
-            />
-          </div>
-          <div className="button-row">
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={savingPasscode}
-            >
-              {savingPasscode ? "Saving passcode…" : "Set passcode"}
-            </button>
-          </div>
-          {passcodeError && (
-            <p className="field-error" role="alert">
-              {passcodeError}
-            </p>
-          )}
-        </form>
+        <p className="help-text">
+          Administrators manage accounts, permission checkboxes and presets on{" "}
+          <Link to="/users">Users</Link>. Any signed-in user can change their own password on{" "}
+          <Link to="/account">My account</Link>; changing it revokes your other sessions.
+        </p>
       </section>
 
       <section aria-labelledby="webui-settings-heading">

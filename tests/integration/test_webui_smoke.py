@@ -80,8 +80,16 @@ async def test_runtime_serves_spa_and_api_on_ephemeral_port(
         async with httpx.AsyncClient(base_url=base_url, timeout=5.0) as client:
             session = await client.get("/api/session")
             assert session.status_code == 200, session.text
-            assert session.json()["csrf_token"]
-            assert session.json()["authenticated"] is True
+            assert session.json()["bootstrapped"] is False
+            assert session.json()["authenticated"] is False
+
+            bootstrap = await client.post(
+                "/api/auth/bootstrap",
+                json={"username": "admin", "password": "admin-password-123"},
+            )
+            assert bootstrap.status_code == 200, bootstrap.text
+            assert bootstrap.json()["csrf_token"]
+            assert bootstrap.json()["authenticated"] is True
 
             docs = await client.get("/api/docs")
             assert docs.status_code == 200, docs.text

@@ -18,7 +18,10 @@ from usherr.secrets import SecretStore
 from usherr.settings_store import ConfigStore
 from usherr.state import Repository
 from usherr.webui.app import create_app
-from usherr.webui.auth import SessionManager
+from usherr.webui.auth import SessionManager, hash_password
+
+ADMIN_USERNAME = "admin"
+ADMIN_PASSWORD = "admin-password-123"
 
 
 class FakeJobs:
@@ -110,6 +113,7 @@ async def _make_runtime(
     jobs: Any = None,
     webhooks: Any = None,
     static_dir: Path | None = None,
+    seed_admin: bool = True,
 ) -> FakeRuntime:
     secrets = SecretStore(key)
     env_copy = dict(env or {})
@@ -135,11 +139,29 @@ async def _make_runtime(
         webhooks=webhooks,
         static_dir=static_dir,
     )
+    if seed_admin and not await runtime.session_manager.bootstrapped():
+        await runtime.session_manager.create_admin(ADMIN_USERNAME, ADMIN_PASSWORD)
     return runtime
 
 
-def _client(runtime: FakeRuntime) -> TestClient:
-    return TestClient(create_app(runtime))
+def _client(runtime: FakeRuntime, *, authenticated: bool = True) -> TestClient:
+    client = TestClient(create_app(runtime))
+    if authenticated:
+        response = client.post(
+            "/api/auth/login",
+            json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
+        )
+        assert response.status_code == 200, response.text
+    return client
+
+
+def _login_as(
+    runtime: FakeRuntime, username: str, password: str
+) -> tuple[TestClient, dict[str, Any]]:
+    client = TestClient(create_app(runtime))
+    response = client.post("/api/auth/login", json={"username": username, "password": password})
+    assert response.status_code == 200, response.text
+    return client, response.json()
 
 
 def _session(client: TestClient) -> dict[str, Any]:
@@ -177,6 +199,7 @@ async def test_session_endpoint_cookie_csrf_and_sliding_refresh(
     client = _client(runtime)
     response = client.get("/api/session")
     assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
     body = response.json()
     assert body["authenticated"] is True
     assert body["csrf_token"]
@@ -203,7 +226,7 @@ async def test_csrf_and_auth_rejections(repository: Repository) -> None:
     )
     assert response.status_code == 403
     # No session cookie at all -> 401.
-    fresh = _client(runtime)
+    fresh = _client(runtime, authenticated=False)
     response = fresh.post(
         "/api/setup/draft",
         json={"step": 1, "values": {}},
@@ -212,72 +235,718 @@ async def test_csrf_and_auth_rejections(repository: Repository) -> None:
     assert response.status_code == 401
 
 
-async def test_passcode_set_verify_lock_and_logout(repository: Repository) -> None:
-    runtime = await _make_runtime(repository)
-    owner = _client(runtime)
-    session = _session(owner)
-    csrf = session["csrf_token"]
+async def test_bootstrap_login_logout_and_password_change(
+    repository: Repository,
+) -> None:
+    runtime = await _make_runtime(repository, seed_admin=False)
+    client = _client(runtime, authenticated=False)
+    session = _session(client)
+    assert session["authenticated"] is False
+    assert session["bootstrapped"] is False
+    assert session["user"] is None
+    assert session["csrf_token"] == ""
+    assert client.get("/api/settings").status_code == 401
+
+    # Bootstrap validation failures.
+    bad = client.post(
+        "/api/auth/bootstrap",
+        json={"username": "a", "password": "short"},
+    )
+    assert bad.status_code == 422
+    created = client.post(
+        "/api/auth/bootstrap",
+        json={"username": "firstadmin", "password": "long-enough-password"},
+    )
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["authenticated"] is True
+    assert body["bootstrapped"] is True
+    assert body["user"]["username"] == "firstadmin"
+    assert body["user"]["is_admin"] is True
+    assert body["csrf_token"]
+    assert "set-cookie" in created.headers
+    csrf = body["csrf_token"]
     headers = {"X-CSRF-Token": csrf}
 
+    # Bootstrap is only allowed once.
+    again = client.post(
+        "/api/auth/bootstrap",
+        json={"username": "second", "password": "long-enough-password"},
+    )
+    assert again.status_code == 409
+
+    # Logout requires CSRF and actually signs out.
+    assert client.post("/api/auth/logout").status_code == 403
+    logged_out = client.post("/api/auth/logout", headers=headers)
+    assert logged_out.status_code == 200
+    assert _session(client)["authenticated"] is False
+    assert client.get("/api/settings").status_code == 401
+
+    # Login with bad credentials then good credentials.
+    wrong = client.post(
+        "/api/auth/login",
+        json={"username": "firstadmin", "password": "wrong-password-123"},
+    )
+    assert wrong.status_code == 401
+    logged_in = client.post(
+        "/api/auth/login",
+        json={"username": "firstadmin", "password": "long-enough-password"},
+    )
+    assert logged_in.status_code == 200, logged_in.text
+    assert logged_in.json()["authenticated"] is True
+    assert logged_in.json()["user"]["username"] == "firstadmin"
+    csrf = logged_in.json()["csrf_token"]
+    headers = {"X-CSRF-Token": csrf}
+    assert client.get("/api/settings").status_code == 200
+
+    # Password change validates current password and new password length.
     assert (
-        owner.post(
-            "/api/session/passcode",
-            json={"passcode": "   "},
+        client.post(
+            "/api/auth/password",
+            json={
+                "current_password": "wrong-password-123",
+                "new_password": "another-long-password",
+            },
+            headers=headers,
+        ).status_code
+        == 401
+    )
+    assert (
+        client.post(
+            "/api/auth/password",
+            json={
+                "current_password": "long-enough-password",
+                "new_password": "short",
+            },
             headers=headers,
         ).status_code
         == 422
     )
-    response = owner.post(
-        "/api/session/passcode",
-        json={"passcode": "unlock-me"},
+    changed = client.post(
+        "/api/auth/password",
+        json={
+            "current_password": "long-enough-password",
+            "new_password": "another-long-password",
+        },
         headers=headers,
     )
-    assert response.status_code == 200
-    assert response.json()["authenticated"] is True
-
-    # A new browser session is locked and cannot read settings.
-    stranger = _client(runtime)
-    locked = _session(stranger)
-    assert locked["authenticated"] is False
-    assert locked["csrf_token"]
-    assert stranger.get("/api/settings").status_code == 401
-    assert stranger.get("/api/settings/export").status_code == 401
-
-    wrong = stranger.post(
-        "/api/session/passcode",
-        json={"passcode": "nope"},
-        headers={"X-CSRF-Token": locked["csrf_token"]},
-    )
-    assert wrong.status_code == 401
-    # Exempt from CSRF while verifying.
-    unlocked = stranger.post("/api/session/passcode", json={"passcode": "unlock-me"})
-    assert unlocked.status_code == 200
-    assert unlocked.json()["authenticated"] is True
-    assert stranger.get("/api/settings").status_code == 200
-
-    # Changing the passcode while authenticated requires CSRF.
-    new_csrf = unlocked.json()["csrf_token"]
-    assert stranger.post("/api/session/passcode", json={"passcode": "new-pass"}).status_code == 403
-    changed = stranger.post(
-        "/api/session/passcode",
-        json={"passcode": "new-pass"},
-        headers={"X-CSRF-Token": new_csrf},
-    )
     assert changed.status_code == 200
-    assert changed.json()["authenticated"] is True
-
-    # Logout clears the session and requires CSRF.
-    logout_csrf = changed.json()["csrf_token"]
-    assert stranger.post("/api/session/logout").status_code == 403
+    assert changed.json() == {"ok": True}
+    # Current session stays valid; old password no longer works.
+    assert client.get("/api/settings").status_code == 200
+    other = _client(runtime, authenticated=False)
     assert (
-        stranger.post(
-            "/api/session/logout",
-            headers={"X-CSRF-Token": logout_csrf},
+        other.post(
+            "/api/auth/login",
+            json={"username": "firstadmin", "password": "long-enough-password"},
+        ).status_code
+        == 401
+    )
+    assert (
+        other.post(
+            "/api/auth/login",
+            json={"username": "firstadmin", "password": "another-long-password"},
         ).status_code
         == 200
     )
-    after_logout = _session(stranger)
-    assert after_logout["authenticated"] is False
+
+
+async def test_login_rate_limit(repository: Repository) -> None:
+    runtime = await _make_runtime(repository)
+    client = _client(runtime, authenticated=False)
+    for _ in range(10):
+        response = client.post(
+            "/api/auth/login",
+            json={"username": ADMIN_USERNAME, "password": "wrong-password-123"},
+        )
+        assert response.status_code == 401
+    limited = client.post(
+        "/api/auth/login",
+        json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
+    )
+    assert limited.status_code == 429
+
+
+async def test_bootstrap_rate_limit(repository: Repository) -> None:
+    runtime = await _make_runtime(repository, seed_admin=False)
+    client = _client(runtime, authenticated=False)
+    for _ in range(10):
+        response = client.post(
+            "/api/auth/bootstrap",
+            json={"username": "a", "password": "short"},
+        )
+        assert response.status_code == 422
+    limited = client.post(
+        "/api/auth/bootstrap",
+        json={"username": "firstadmin", "password": "long-enough-password"},
+    )
+    assert limited.status_code == 429
+    assert await repository.count_webui_users() == 0
+
+
+async def test_bootstrap_concurrent_requests_have_one_winner(
+    repository: Repository,
+) -> None:
+    runtime = await _make_runtime(repository, seed_admin=False)
+    app = create_app(runtime)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        responses = await asyncio.gather(
+            client.post(
+                "/api/auth/bootstrap",
+                json={"username": "firstadmin", "password": "long-enough-password"},
+            ),
+            client.post(
+                "/api/auth/bootstrap",
+                json={"username": "secondadmin", "password": "long-enough-password"},
+            ),
+        )
+    statuses = sorted(response.status_code for response in responses)
+    assert statuses == [200, 409]
+    assert await repository.count_webui_users() == 1
+    winner = next(response for response in responses if response.status_code == 200)
+    assert winner.json()["user"]["is_admin"] is True
+    assert winner.json()["authenticated"] is True
+
+
+async def test_users_management_presets_validation_and_last_admin(
+    repository: Repository,
+) -> None:
+    runtime = await _make_runtime(repository)
+    admin = _client(runtime)
+    admin_csrf = _csrf(admin)
+    admin_headers = {"X-CSRF-Token": admin_csrf}
+
+    listing = admin.get("/api/users")
+    assert listing.status_code == 200
+    assert len(listing.json()) == 1
+    admin_user = listing.json()[0]
+    assert admin_user["username"] == ADMIN_USERNAME
+    assert admin_user["is_admin"] is True
+    assert "password_hash" not in admin_user
+    admin_id = admin_user["id"]
+
+    # Validation errors.
+    for payload, expected in (
+        ({"username": "x", "password": ADMIN_PASSWORD, "permissions": []}, 422),
+        ({"username": "viewer", "password": "short", "permissions": []}, 422),
+        (
+            {
+                "username": "viewer",
+                "password": ADMIN_PASSWORD,
+                "permissions": ["bogus:permission"],
+            },
+            422,
+        ),
+        (
+            {
+                "username": "viewer",
+                "password": ADMIN_PASSWORD,
+                "permissions": [],
+                "preset": "nope",
+            },
+            422,
+        ),
+    ):
+        response = admin.post("/api/users", json=payload, headers=admin_headers)
+        assert response.status_code == expected, (payload, response.text)
+
+    read_only = admin.post(
+        "/api/users",
+        json={
+            "username": "viewer",
+            "password": ADMIN_PASSWORD,
+            "permissions": [],
+            "preset": "read_only",
+        },
+        headers=admin_headers,
+    )
+    assert read_only.status_code == 201, read_only.text
+    viewer = read_only.json()
+    assert viewer["is_admin"] is False
+    assert set(viewer["permissions"]) == {"settings:read", "webhooks:read"}
+    assert "password_hash" not in viewer
+    duplicate = admin.post(
+        "/api/users",
+        json={"username": "VIEWER", "password": ADMIN_PASSWORD, "permissions": []},
+        headers=admin_headers,
+    )
+    assert duplicate.status_code == 409
+
+    operator = admin.post(
+        "/api/users",
+        json={
+            "username": "operator",
+            "password": ADMIN_PASSWORD,
+            "permissions": ["users:manage"],
+            "preset": "operator",
+        },
+        headers=admin_headers,
+    )
+    assert operator.status_code == 201
+    assert "settings:write" in operator.json()["permissions"]
+    assert "users:manage" not in operator.json()["permissions"]
+
+    custom = admin.post(
+        "/api/users",
+        json={
+            "username": "custom",
+            "password": ADMIN_PASSWORD,
+            "permissions": ["security:reveal", "security:reveal"],
+            "preset": "custom",
+        },
+        headers=admin_headers,
+    )
+    assert custom.status_code == 201
+    assert custom.json()["permissions"] == ["security:reveal"]
+
+    # Update permissions, disable/re-enable, change password.
+    updated = admin.put(
+        f"/api/users/{viewer['id']}",
+        json={"permissions": ["settings:read"], "disabled": True},
+        headers=admin_headers,
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["permissions"] == ["settings:read"]
+    assert updated.json()["disabled"] is True
+    # Disabled users cannot log in.
+    assert (
+        TestClient(create_app(runtime))
+        .post(
+            "/api/auth/login",
+            json={"username": "viewer", "password": ADMIN_PASSWORD},
+        )
+        .status_code
+        == 401
+    )
+    assert (
+        admin.put(
+            f"/api/users/{viewer['id']}",
+            json={"permissions": ["bogus"]},
+            headers=admin_headers,
+        ).status_code
+        == 422
+    )
+    assert (
+        admin.put(
+            f"/api/users/{viewer['id']}",
+            json={"password": "short"},
+            headers=admin_headers,
+        ).status_code
+        == 422
+    )
+    password_reset = admin.put(
+        f"/api/users/{viewer['id']}",
+        json={"disabled": False, "password": "new-viewer-password"},
+        headers=admin_headers,
+    )
+    assert password_reset.status_code == 200
+    viewer_client, _ = _login_as(runtime, "viewer", "new-viewer-password")
+    assert viewer_client.get("/api/settings").status_code == 200
+
+    # Password reset from the management endpoint revokes existing sessions.
+    admin.put(
+        f"/api/users/{viewer['id']}",
+        json={"password": "another-viewer-password"},
+        headers=admin_headers,
+    )
+    assert viewer_client.get("/api/settings").status_code == 401
+
+    # Missing users and last-admin protection.
+    assert (
+        admin.put("/api/users/999", json={"disabled": True}, headers=admin_headers).status_code
+        == 404
+    )
+    assert admin.delete("/api/users/999", headers=admin_headers).status_code == 404
+    assert (
+        admin.put(
+            f"/api/users/{admin_id}", json={"disabled": True}, headers=admin_headers
+        ).status_code
+        == 409
+    )
+    assert admin.delete(f"/api/users/{admin_id}", headers=admin_headers).status_code == 409
+
+    # A non-last admin can be disabled/deleted.
+    second_admin = await repository.create_webui_user(
+        "secondadmin",
+        hash_password("second-admin-password"),
+        ["settings:read"],
+        is_admin=True,
+    )
+    deleted = admin.delete(f"/api/users/{second_admin['id']}", headers=admin_headers)
+    assert deleted.status_code == 200
+    assert deleted.json() == {"ok": True, "id": second_admin["id"]}
+    delete_viewer = admin.delete(f"/api/users/{viewer['id']}", headers=admin_headers)
+    assert delete_viewer.status_code == 200
+    remaining = admin.get("/api/users").json()
+    assert {user["username"] for user in remaining} == {
+        ADMIN_USERNAME,
+        "operator",
+        "custom",
+    }
+
+
+async def test_disable_revokes_sessions_and_reenable_keeps_old_cookie_invalid(
+    repository: Repository,
+) -> None:
+    runtime = await _make_runtime(repository)
+    admin = _client(runtime)
+    admin_headers = {"X-CSRF-Token": _csrf(admin)}
+    created = admin.post(
+        "/api/users",
+        json={
+            "username": "viewer",
+            "password": ADMIN_PASSWORD,
+            "permissions": ["settings:read"],
+        },
+        headers=admin_headers,
+    )
+    assert created.status_code == 201
+    viewer_id = created.json()["id"]
+    viewer, viewer_session = _login_as(runtime, "viewer", ADMIN_PASSWORD)
+    old_cookie = viewer.cookies.get("usherr_session")
+    assert old_cookie
+    assert viewer.get("/api/settings").status_code == 200
+    assert viewer_session["authenticated"] is True
+
+    async with repository.read() as conn:
+        cursor = await conn.execute(
+            "SELECT COUNT(*) FROM webui_sessions WHERE user_id = ?", (viewer_id,)
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+    assert row is not None and int(row[0]) == 1
+
+    disabled = admin.put(
+        f"/api/users/{viewer_id}",
+        json={"disabled": True},
+        headers=admin_headers,
+    )
+    assert disabled.status_code == 200
+    async with repository.read() as conn:
+        cursor = await conn.execute(
+            "SELECT COUNT(*) FROM webui_sessions WHERE user_id = ?", (viewer_id,)
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+    assert row is not None and int(row[0]) == 0
+    assert viewer.get("/api/settings").status_code == 401
+
+    reenabled = admin.put(
+        f"/api/users/{viewer_id}",
+        json={"disabled": False},
+        headers=admin_headers,
+    )
+    assert reenabled.status_code == 200
+    # The old cookie remains invalid after re-enabling.
+    stale = TestClient(create_app(runtime))
+    stale.cookies.set("usherr_session", old_cookie)
+    assert stale.get("/api/settings").status_code == 401
+    # A fresh login still works.
+    viewer_again, _ = _login_as(runtime, "viewer", ADMIN_PASSWORD)
+    assert viewer_again.get("/api/settings").status_code == 200
+
+
+async def test_permission_enforcement_and_admin_bypass(
+    repository: Repository, base_env: dict[str, str]
+) -> None:
+    runtime = await _make_runtime(repository, base_env)
+    admin = _client(runtime)
+    admin_headers = {"X-CSRF-Token": _csrf(admin)}
+
+    created = admin.post(
+        "/api/users",
+        json={
+            "username": "viewer",
+            "password": ADMIN_PASSWORD,
+            "permissions": [],
+            "preset": "read_only",
+        },
+        headers=admin_headers,
+    )
+    assert created.status_code == 201
+    viewer, viewer_session = _login_as(runtime, "viewer", ADMIN_PASSWORD)
+    viewer_headers = {"X-CSRF-Token": viewer_session["csrf_token"]}
+    assert viewer_session["user"]["permissions"] == ["settings:read", "webhooks:read"]
+
+    # Read endpoints allowed by read-only permissions.
+    assert viewer.get("/api/settings").status_code == 200
+    assert viewer.get("/api/settings/export").status_code == 200
+    assert viewer.get("/api/webhooks").status_code == 200
+    assert viewer.get("/api/webhooks/deliveries").status_code == 200
+    assert viewer.get("/api/system/status").status_code == 200
+    assert viewer.get("/api/system/logs").status_code == 200
+    assert viewer.get("/api/jobs").status_code == 200
+    assert viewer.get("/api/jobs/missing").status_code == 404
+    assert viewer.get("/api/docs").status_code == 200
+
+    # Write/manage endpoints denied with 403.
+    assert (
+        viewer.put(
+            "/api/settings/discord.admin_channel_id",
+            json={"value": "1"},
+            headers=viewer_headers,
+        ).status_code
+        == 403
+    )
+    assert (
+        viewer.post(
+            "/api/settings/bulk",
+            json={"values": {"onboarding.auto_invite": False}},
+            headers=viewer_headers,
+        ).status_code
+        == 403
+    )
+    assert viewer.get("/api/settings/discord.token/reveal").status_code == 403
+    assert viewer.get("/api/settings/export?include_secrets=true").status_code == 403
+    assert viewer.post("/api/settings/encryption/apply", headers=viewer_headers).status_code == 403
+    assert viewer.get("/api/setup/state").status_code == 403
+    assert (
+        viewer.post(
+            "/api/setup/draft", json={"step": 1, "values": {}}, headers=viewer_headers
+        ).status_code
+        == 403
+    )
+    assert viewer.post("/api/setup/finish", headers=viewer_headers).status_code == 403
+    assert viewer.post("/api/system/bot/restart", headers=viewer_headers).status_code == 403
+    assert (
+        viewer.post("/api/webhooks", json=_webhook_payload(), headers=viewer_headers).status_code
+        == 403
+    )
+    assert (
+        viewer.put("/api/webhooks/1", json=_webhook_payload(), headers=viewer_headers).status_code
+        == 403
+    )
+    assert viewer.delete("/api/webhooks/1", headers=viewer_headers).status_code == 403
+    assert viewer.post("/api/webhooks/1/test", headers=viewer_headers).status_code == 403
+    assert (
+        viewer.post("/api/webhooks/deliveries/1/retry", headers=viewer_headers).status_code == 403
+    )
+    assert (
+        viewer.post("/api/jobs", json={"kind": "test_wizarr"}, headers=viewer_headers).status_code
+        == 403
+    )
+    assert viewer.get("/api/users").status_code == 403
+    assert (
+        viewer.post(
+            "/api/users",
+            json={"username": "x2", "password": ADMIN_PASSWORD, "permissions": []},
+            headers=viewer_headers,
+        ).status_code
+        == 403
+    )
+
+    # Admin bypasses permissions on everything.
+    assert admin.get("/api/setup/state").status_code == 200
+    assert admin.get("/api/users").status_code == 200
+    assert admin.get("/api/settings/discord.token/reveal").status_code == 200
+    assert admin.get("/api/settings/export?include_secrets=true").status_code == 200
+
+    # A restricted user with selected permissions gets exactly those endpoints.
+    custom = admin.post(
+        "/api/users",
+        json={
+            "username": "writer",
+            "password": ADMIN_PASSWORD,
+            "permissions": ["settings:read", "settings:write", "security:manage"],
+            "preset": "custom",
+        },
+        headers=admin_headers,
+    )
+    assert custom.status_code == 201
+    writer, writer_session = _login_as(runtime, "writer", ADMIN_PASSWORD)
+    writer_headers = {"X-CSRF-Token": writer_session["csrf_token"]}
+    assert (
+        writer.put(
+            "/api/settings/discord.admin_channel_id",
+            json={"value": "98765"},
+            headers=writer_headers,
+        ).status_code
+        == 200
+    )
+    assert writer.post("/api/settings/encryption/apply", headers=writer_headers).status_code == 200
+    assert (
+        writer.post(
+            "/api/jobs", json={"kind": "apply_encryption"}, headers=writer_headers
+        ).status_code
+        == 200
+    )
+    # test_* jobs need settings:write, which this user has.
+    assert (
+        writer.post("/api/jobs", json={"kind": "test_wizarr"}, headers=writer_headers).status_code
+        == 200
+    )
+    assert writer.get("/api/setup/state").status_code == 403
+    assert (
+        writer.post("/api/webhooks", json=_webhook_payload(), headers=writer_headers).status_code
+        == 403
+    )
+    assert writer.get("/api/users").status_code == 403
+
+    # A webhooks-only user can manage webhooks but not settings.
+    hooks_user = admin.post(
+        "/api/users",
+        json={
+            "username": "hooks",
+            "password": ADMIN_PASSWORD,
+            "permissions": ["webhooks:read", "webhooks:write"],
+            "preset": "custom",
+        },
+        headers=admin_headers,
+    )
+    assert hooks_user.status_code == 201
+    hooker, hooker_session = _login_as(runtime, "hooks", ADMIN_PASSWORD)
+    hooker_headers = {"X-CSRF-Token": hooker_session["csrf_token"]}
+    assert hooker.get("/api/webhooks").status_code == 200
+    created_hook = hooker.post("/api/webhooks", json=_webhook_payload(), headers=hooker_headers)
+    assert created_hook.status_code == 201
+    assert hooker.get("/api/settings").status_code == 403
+
+    # A webhooks-only user can create and poll test_webhook jobs.
+    webhook_test = hooker.post(
+        f"/api/webhooks/{created_hook.json()['id']}/test", headers=hooker_headers
+    )
+    assert webhook_test.status_code == 200
+    webhook_test_job_id = webhook_test.json()["job_id"]
+    polled = hooker.get(f"/api/jobs/{webhook_test_job_id}")
+    assert polled.status_code == 200
+    assert polled.json()["id"] == webhook_test_job_id
+    assert polled.json()["kind"] == "test_webhook"
+    assert hooker.get("/api/jobs").status_code == 200
+    direct = hooker.post(
+        "/api/jobs",
+        json={"kind": "test_webhook", "target": created_hook.json()["name"]},
+        headers=hooker_headers,
+    )
+    assert direct.status_code == 200
+    assert hooker.get(f"/api/jobs/{direct.json()['id']}").status_code == 200
+    # Non-webhook jobs still require their own permissions.
+    assert (
+        hooker.post("/api/jobs", json={"kind": "test_wizarr"}, headers=hooker_headers).status_code
+        == 403
+    )
+
+    # security:reveal user can reveal and export secrets.
+    revealer = admin.post(
+        "/api/users",
+        json={
+            "username": "revealer",
+            "password": ADMIN_PASSWORD,
+            "permissions": ["settings:read", "security:reveal"],
+            "preset": "custom",
+        },
+        headers=admin_headers,
+    )
+    assert revealer.status_code == 201
+    reveal_client, _ = _login_as(runtime, "revealer", ADMIN_PASSWORD)
+    assert reveal_client.get("/api/settings/discord.token/reveal").status_code == 200
+    assert reveal_client.get("/api/settings/export?include_secrets=true").status_code == 200
+
+    # Users with users:manage can manage non-admin users with permissions they hold.
+    manager_user = admin.post(
+        "/api/users",
+        json={
+            "username": "useradmin",
+            "password": ADMIN_PASSWORD,
+            "permissions": ["users:manage", "settings:read", "webhooks:read"],
+            "preset": "custom",
+        },
+        headers=admin_headers,
+    )
+    assert manager_user.status_code == 201
+    useradmin, useradmin_session = _login_as(runtime, "useradmin", ADMIN_PASSWORD)
+    useradmin_headers = {"X-CSRF-Token": useradmin_session["csrf_token"]}
+    assert useradmin.get("/api/users").status_code == 200
+    created_by_manager = useradmin.post(
+        "/api/users",
+        json={
+            "username": "madebyuseradmin",
+            "password": ADMIN_PASSWORD,
+            "permissions": ["settings:read"],
+        },
+        headers=useradmin_headers,
+    )
+    assert created_by_manager.status_code == 201
+
+    # users:manage cannot touch admin accounts.
+    admin_id = next(
+        user["id"] for user in admin.get("/api/users").json() if user["username"] == ADMIN_USERNAME
+    )
+    assert (
+        useradmin.put(
+            f"/api/users/{admin_id}",
+            json={"password": "hijacked-admin-password"},
+            headers=useradmin_headers,
+        ).status_code
+        == 403
+    )
+    assert (
+        useradmin.put(
+            f"/api/users/{admin_id}",
+            json={"permissions": ["settings:read"]},
+            headers=useradmin_headers,
+        ).status_code
+        == 403
+    )
+    assert (
+        useradmin.put(
+            f"/api/users/{admin_id}", json={"disabled": True}, headers=useradmin_headers
+        ).status_code
+        == 403
+    )
+    assert useradmin.delete(f"/api/users/{admin_id}", headers=useradmin_headers).status_code == 403
+
+    # users:manage cannot grant permissions it does not hold or privileged ones.
+    for payload in (
+        {
+            "username": "escalated1",
+            "password": ADMIN_PASSWORD,
+            "permissions": ["settings:write"],
+        },
+        {
+            "username": "escalated2",
+            "password": ADMIN_PASSWORD,
+            "permissions": ["security:manage"],
+        },
+        {
+            "username": "escalated3",
+            "password": ADMIN_PASSWORD,
+            "permissions": ["users:manage"],
+        },
+        {
+            "username": "escalated4",
+            "password": ADMIN_PASSWORD,
+            "permissions": [],
+            "preset": "operator",
+        },
+    ):
+        response = useradmin.post("/api/users", json=payload, headers=useradmin_headers)
+        assert response.status_code == 403, (payload, response.text)
+
+    # Editing an existing non-admin user to add an ungrantable permission is denied too.
+    created_target = created_by_manager.json()
+    assert (
+        useradmin.put(
+            f"/api/users/{created_target['id']}",
+            json={"permissions": ["settings:read", "security:manage"]},
+            headers=useradmin_headers,
+        ).status_code
+        == 403
+    )
+
+    # A normal restricted user the caller can grant succeeds.
+    normal = useradmin.post(
+        "/api/users",
+        json={
+            "username": "normaloperator",
+            "password": ADMIN_PASSWORD,
+            "permissions": ["settings:read", "webhooks:read"],
+        },
+        headers=useradmin_headers,
+    )
+    assert normal.status_code == 201, normal.text
+    assert normal.json()["is_admin"] is False
+    assert set(normal.json()["permissions"]) == {"settings:read", "webhooks:read"}
 
 
 async def test_setup_state_draft_autosave_and_validation(
@@ -470,7 +1139,12 @@ async def test_retry_schedules_drain_without_outbound_io_before_response(
     app = create_app(runtime)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        csrf = (await client.get("/api/session")).json()["csrf_token"]
+        login = await client.post(
+            "/api/auth/login",
+            json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
+        )
+        assert login.status_code == 200
+        csrf = login.json()["csrf_token"]
         response = await asyncio.wait_for(
             client.post(
                 f"/api/webhooks/deliveries/{delivery_id}/retry",
@@ -1140,6 +1814,11 @@ async def test_settings_runtime_without_config_store_error(
     runtime = await _make_runtime(repository)
     runtime.config_store = None
     client = TestClient(create_app(runtime), raise_server_exceptions=False)
+    login = client.post(
+        "/api/auth/login",
+        json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
+    )
+    assert login.status_code == 200
     response = client.get("/api/settings")
     assert response.status_code == 500
     # Session manager still works for auth paths.

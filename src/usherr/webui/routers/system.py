@@ -11,10 +11,18 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 
 from ... import __version__
-from ..auth import require_auth, require_csrf
+from ..auth import (
+    PERMISSION_SETTINGS_READ,
+    PERMISSION_SETUP_MANAGE,
+    require_csrf,
+    require_permission,
+)
 from . import config_store_of, get_runtime, runtime_setup_complete
 
 router = APIRouter(tags=["system"])
+
+_dep_settings_read = Depends(require_permission(PERMISSION_SETTINGS_READ))
+_dep_setup_manage = Depends(require_permission(PERMISSION_SETUP_MANAGE))
 
 _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 _MAX_LOG_LINES = 500
@@ -63,7 +71,7 @@ def ensure_ring_handler() -> RingBufferHandler:
 @router.get("/system/status")
 async def system_status(
     request: Request,
-    _sid: str = Depends(require_auth),
+    _session: dict[str, Any] = _dep_settings_read,
 ) -> dict[str, Any]:
     runtime = get_runtime(request)
     store = config_store_of(runtime)
@@ -131,6 +139,7 @@ async def system_status(
 @router.post("/system/bot/restart")
 async def restart_bot(
     request: Request,
+    _session: dict[str, Any] = _dep_setup_manage,
     _sid: str = Depends(require_csrf),
 ) -> dict[str, Any]:
     runtime = get_runtime(request)
@@ -146,7 +155,7 @@ async def restart_bot(
 async def system_logs(
     request: Request,
     lines: int = Query(default=100, ge=1, le=_MAX_LOG_LINES),
-    _sid: str = Depends(require_auth),
+    _session: dict[str, Any] = _dep_settings_read,
 ) -> dict[str, Any]:
     handler = ensure_ring_handler()
     return {"lines": handler.lines(lines)}

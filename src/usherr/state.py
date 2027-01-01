@@ -189,9 +189,35 @@ _MIGRATION_2: tuple[str, ...] = (
     "CREATE INDEX idx_webhooks_enabled ON webhooks(enabled)",
 )
 
+_MIGRATION_3: tuple[str, ...] = (
+    """
+    CREATE TABLE webui_users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        permissions TEXT NOT NULL DEFAULT '[]',
+        is_admin INTEGER NOT NULL DEFAULT 0,
+        disabled INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        last_login_at TEXT
+    )
+    """,
+    "CREATE UNIQUE INDEX uq_webui_users_username_ci ON webui_users(lower(username))",
+    """
+    CREATE TABLE webui_sessions (
+        id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+    )
+    """,
+)
+
 MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
     (1, _MIGRATION_1),
     (2, _MIGRATION_2),
+    (3, _MIGRATION_3),
 )
 
 _USER_COLUMNS: tuple[str, ...] = (
@@ -275,6 +301,44 @@ _WEBHOOK_UPDATABLE = frozenset(
 
 def _as_bool_int(value: Any) -> int:
     return int(bool(value))
+
+
+# is_admin is intentionally immutable after account creation.
+_WEBUI_USER_UPDATABLE = frozenset(
+    {
+        "username",
+        "password_hash",
+        "permissions",
+        "disabled",
+        "last_login_at",
+    }
+)
+
+
+def _permissions_list(permissions: Sequence[str] | str) -> list[str]:
+    if isinstance(permissions, str):
+        parsed = json.loads(permissions)
+        return [str(item) for item in parsed]
+    return [str(item) for item in permissions]
+
+
+def _normalize_webui_user(row: dict[str, Any]) -> dict[str, Any]:
+    out = dict(row)
+    raw_permissions = out.get("permissions")
+    permissions: list[str] = []
+    if isinstance(raw_permissions, str) and raw_permissions.strip():
+        try:
+            parsed = json.loads(raw_permissions)
+        except (TypeError, ValueError):
+            parsed = []
+        if isinstance(parsed, list):
+            permissions = [str(item) for item in parsed]
+    elif isinstance(raw_permissions, list):
+        permissions = [str(item) for item in raw_permissions]
+    out["permissions"] = permissions
+    out["is_admin"] = bool(out.get("is_admin"))
+    out["disabled"] = bool(out.get("disabled"))
+    return out
 
 
 class Repository:
@@ -1476,3 +1540,194 @@ class Repository:
                 "SELECT * FROM webhook_outbox WHERE status = 'pending' "
                 "ORDER BY next_attempt_at, id",
             )
+
+    # ---- web UI users and sessions (v3) ----
+
+    async def list_webui_users(self) -> list[dict[str, Any]]:
+        async with self.read() as conn:
+            rows = await self._fetchall(conn, "SELECT * FROM webui_users ORDER BY id")
+        return [_normalize_webui_user(row) for row in rows]
+
+    async def get_webui_user(self, user_id: int) -> dict[str, Any] | None:
+        async with self.read() as conn:
+            row = await self._fetchone(
+                conn, "SELECT * FROM webui_users WHERE id = ?", (int(user_id),)
+            )
+        return _normalize_webui_user(row) if row is not None else None
+
+    async def get_webui_user_by_username(self, username: str) -> dict[str, Any] | None:
+        async with self.read() as conn:
+            row = await self._fetchone(
+                conn,
+                "SELECT * FROM webui_users WHERE lower(username) = lower(?)",
+                (str(username),),
+            )
+        return _normalize_webui_user(row) if row is not None else None
+
+    async def create_first_webui_user(
+        self,
+        username: str,
+        password_hash: str,
+        permissions: Sequence[str] | str,
+        is_admin: bool = True,
+        created_at: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Atomically insert the first Web UI user if no users exist yet.
+
+        The count check and insert share one serialized transaction so two
+        concurrent bootstrap requests can never both succeed.
+        """
+        perms_list = _permissions_list(permissions)
+        timestamp = created_at or _now_iso()
+        async with self.transaction() as conn:
+            cursor = await conn.execute("SELECT COUNT(*) FROM webui_users")
+            count_row = await cursor.fetchone()
+            await cursor.close()
+            if count_row is not None and int(count_row[0]) > 0:
+                return None
+            cursor = await conn.execute(
+                "INSERT INTO webui_users "
+                "(username, password_hash, permissions, is_admin, disabled, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    str(username),
+                    str(password_hash),
+                    json.dumps(perms_list),
+                    _as_bool_int(is_admin),
+                    0,
+                    timestamp,
+                ),
+            )
+            new_id = cursor.lastrowid
+            await cursor.close()
+            row = await self._fetchone(conn, "SELECT * FROM webui_users WHERE id = ?", (new_id,))
+            assert row is not None
+        return _normalize_webui_user(row)
+
+    async def create_webui_user(
+        self,
+        username: str,
+        password_hash: str,
+        permissions: Sequence[str] | str,
+        is_admin: bool = False,
+        *,
+        disabled: bool = False,
+    ) -> dict[str, Any]:
+        perms_list = _permissions_list(permissions)
+        async with self.transaction() as conn:
+            cursor = await conn.execute(
+                "INSERT INTO webui_users "
+                "(username, password_hash, permissions, is_admin, disabled, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    str(username),
+                    str(password_hash),
+                    json.dumps(perms_list),
+                    _as_bool_int(is_admin),
+                    _as_bool_int(disabled),
+                    _now_iso(),
+                ),
+            )
+            new_id = cursor.lastrowid
+            await cursor.close()
+            row = await self._fetchone(conn, "SELECT * FROM webui_users WHERE id = ?", (new_id,))
+            assert row is not None
+        return _normalize_webui_user(row)
+
+    async def update_webui_user(self, user_id: int, **fields: Any) -> dict[str, Any] | None:
+        unknown = set(fields) - _WEBUI_USER_UPDATABLE
+        if unknown:
+            raise ValueError(f"unknown webui user fields: {sorted(unknown)}")
+        provided = dict(fields)
+        if "permissions" in provided:
+            perms = provided["permissions"]
+            if isinstance(perms, str):
+                provided["permissions"] = perms
+            else:
+                provided["permissions"] = json.dumps([str(item) for item in perms])
+        for flag in ("is_admin", "disabled"):
+            if flag in provided:
+                provided[flag] = _as_bool_int(provided[flag])
+        async with self.transaction() as conn:
+            existing = await self._fetchone(
+                conn, "SELECT id FROM webui_users WHERE id = ?", (int(user_id),)
+            )
+            if existing is None:
+                return None
+            if provided:
+                assignments = ", ".join(f"{col} = ?" for col in provided)
+                await conn.execute(
+                    f"UPDATE webui_users SET {assignments} WHERE id = ?",
+                    [*provided.values(), int(user_id)],
+                )
+            row = await self._fetchone(
+                conn, "SELECT * FROM webui_users WHERE id = ?", (int(user_id),)
+            )
+        return _normalize_webui_user(row) if row is not None else None
+
+    async def delete_webui_user(self, user_id: int) -> bool:
+        async with self.transaction() as conn:
+            cursor = await conn.execute("DELETE FROM webui_users WHERE id = ?", (int(user_id),))
+            deleted = cursor.rowcount > 0
+            await cursor.close()
+        return deleted
+
+    async def count_webui_users(self) -> int:
+        async with self.read() as conn:
+            cursor = await conn.execute("SELECT COUNT(*) FROM webui_users")
+            row = await cursor.fetchone()
+            await cursor.close()
+        return int(row[0]) if row is not None else 0
+
+    async def create_webui_session(
+        self,
+        id: str,
+        user_id: int,
+        created_at: str,
+        last_seen_at: str,
+        expires_at: str,
+    ) -> None:
+        async with self.transaction() as conn:
+            await conn.execute(
+                "INSERT INTO webui_sessions "
+                "(id, user_id, created_at, last_seen_at, expires_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (str(id), int(user_id), created_at, last_seen_at, expires_at),
+            )
+
+    async def get_webui_session(self, id: str) -> dict[str, Any] | None:
+        async with self.read() as conn:
+            return await self._fetchone(
+                conn, "SELECT * FROM webui_sessions WHERE id = ?", (str(id),)
+            )
+
+    async def touch_webui_session(self, id: str, last_seen_at: str, expires_at: str) -> None:
+        async with self.transaction() as conn:
+            await conn.execute(
+                "UPDATE webui_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?",
+                (last_seen_at, expires_at, str(id)),
+            )
+
+    async def delete_webui_session(self, id: str) -> bool:
+        async with self.transaction() as conn:
+            cursor = await conn.execute("DELETE FROM webui_sessions WHERE id = ?", (str(id),))
+            deleted = cursor.rowcount > 0
+            await cursor.close()
+        return deleted
+
+    async def delete_webui_sessions_for_user(
+        self, user_id: int, *, exclude_id: str | None = None
+    ) -> int:
+        async with self.transaction() as conn:
+            if exclude_id is not None:
+                cursor = await conn.execute(
+                    "DELETE FROM webui_sessions WHERE user_id = ? AND id != ?",
+                    (int(user_id), str(exclude_id)),
+                )
+            else:
+                cursor = await conn.execute(
+                    "DELETE FROM webui_sessions WHERE user_id = ?", (int(user_id),)
+                )
+            deleted = cursor.rowcount
+            await cursor.close()
+        return int(deleted)

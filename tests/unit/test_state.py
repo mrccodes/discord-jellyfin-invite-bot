@@ -1131,9 +1131,11 @@ async def test_schema_v2_migration_from_v1_preserves_data(tmp_path: Path) -> Non
             versions = [int(row[0]) for row in await cursor.fetchall()]
             cursor = await conn.execute("PRAGMA table_info(users)")
             user_columns = {row[1] for row in await cursor.fetchall()}
-        assert versions == [1, 2]
+        assert versions == [1, 2, 3]
         assert {"role_swapped", "channel_hidden"} <= user_columns
-        assert {"settings", "webhooks"} <= await _table_names(repo)
+        assert {"settings", "webhooks", "webui_users", "webui_sessions"} <= (
+            await _table_names(repo)
+        )
         user = await repo.get_user("1")
         assert user is not None
         assert user["status"] == "mapped"
@@ -1291,5 +1293,69 @@ async def test_webhook_bool_string_coercion_branches(settings) -> None:
             assert repo._webhook_bool_int(raw) == expected
         assert repo._webhook_bool_int(None) == 0
         assert repo._webhook_bool_int(3) == 1
+    finally:
+        await repo.close()
+
+
+async def test_webui_users_and_sessions_crud(settings) -> None:
+    repo = Repository(settings.state_path)
+    await repo.initialize()
+    try:
+        assert await repo.list_webui_users() == []
+        assert await repo.count_webui_users() == 0
+        created_first = await repo.create_first_webui_user(
+            "Admin",
+            "hash-1",
+            ["settings:read", "webhooks:read"],
+            created_at="2026-01-01T00:00:00+00:00",
+        )
+        assert created_first is not None
+        assert created_first["created_at"] == "2026-01-01T00:00:00+00:00"
+        assert await repo.create_first_webui_user("Second", "hash-2", []) is None
+        user = created_first
+        assert user["permissions"] == ["settings:read", "webhooks:read"]
+        assert user["is_admin"] is True
+        assert user["disabled"] is False
+        assert await repo.count_webui_users() == 1
+        assert (await repo.get_webui_user(user["id"]))["username"] == "Admin"
+        assert (await repo.get_webui_user_by_username("admin"))["id"] == user["id"]
+        assert await repo.get_webui_user(999) is None
+        assert await repo.get_webui_user_by_username("missing") is None
+
+        updated = await repo.update_webui_user(
+            user["id"], permissions=["settings:read"], disabled=True, last_login_at="now"
+        )
+        assert updated is not None
+        assert updated["permissions"] == ["settings:read"]
+        assert updated["disabled"] is True
+        assert updated["last_login_at"] == "now"
+        assert await repo.update_webui_user(999, disabled=True) is None
+        assert await repo.update_webui_user(user["id"]) is not None
+        with pytest.raises(ValueError, match="unknown webui user fields"):
+            await repo.update_webui_user(user["id"], nope=1)
+        with pytest.raises(ValueError, match="unknown webui user fields"):
+            await repo.update_webui_user(user["id"], is_admin=False)
+
+        assert await repo.get_webui_session("sid-1") is None
+        await repo.create_webui_session("sid-1", user["id"], "t0", "t0", "t1")
+        session = await repo.get_webui_session("sid-1")
+        assert session is not None and session["user_id"] == user["id"]
+        await repo.touch_webui_session("sid-1", "t2", "t3")
+        touched = await repo.get_webui_session("sid-1")
+        assert touched is not None and touched["last_seen_at"] == "t2"
+        assert touched["expires_at"] == "t3"
+        assert [row["id"] for row in await repo.list_webui_users()] == [user["id"]]
+
+        await repo.create_webui_session("sid-2", user["id"], "t0", "t0", "t1")
+        assert await repo.delete_webui_sessions_for_user(user["id"], exclude_id="sid-1") == 1
+        assert await repo.get_webui_session("sid-1") is not None
+        assert await repo.get_webui_session("sid-2") is None
+        assert await repo.delete_webui_session("sid-1") is True
+        assert await repo.delete_webui_session("sid-1") is False
+        await repo.create_webui_session("sid-3", user["id"], "t0", "t0", "t1")
+        assert await repo.delete_webui_sessions_for_user(user["id"]) == 1
+        assert await repo.delete_webui_user(user["id"]) is True
+        assert await repo.delete_webui_user(user["id"]) is False
+        assert await repo.count_webui_users() == 0
     finally:
         await repo.close()
