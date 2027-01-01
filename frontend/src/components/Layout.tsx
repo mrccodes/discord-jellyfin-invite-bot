@@ -50,7 +50,7 @@ const SETTINGS_NAV_ITEMS: NavItem[] = [
   { to: "/advanced", label: "Advanced", requireAny: ["settings:read"] },
 ];
 
-const DISCORD_LINK = "https://discord.com/app";
+const GITHUB_LINK = "https://github.com/mrccodes/usherr";
 
 function encryptionLabel(status: SystemStatus | null): string {
   if (!status?.encryption) return "Encryption unknown";
@@ -251,12 +251,12 @@ export function Layout() {
           </NavLink>
           <a
             className="nav-link nav-external"
-            href={DISCORD_LINK}
+            href={GITHUB_LINK}
             target="_blank"
             rel="noreferrer"
             onClick={() => setSidebarOpen(false)}
           >
-            Discord
+            GitHub
           </a>
         </nav>
         <div className="sidebar-footer">

@@ -111,12 +111,12 @@ describe("Navigation layout", () => {
       "/translate",
     );
 
-    const externalDiscord = screen
-      .getAllByRole("link", { name: "Discord" })
-      .find((link) => link.getAttribute("href") === "https://discord.com/app");
-    expect(externalDiscord).toBeDefined();
-    expect(externalDiscord).toHaveAttribute("target", "_blank");
-    expect(externalDiscord).toHaveAttribute("rel", "noreferrer");
+    const externalGithub = screen
+      .getAllByRole("link", { name: "GitHub" })
+      .find((link) => link.getAttribute("href") === "https://github.com/mrccodes/usherr");
+    expect(externalGithub).toBeDefined();
+    expect(externalGithub).toHaveAttribute("target", "_blank");
+    expect(externalGithub).toHaveAttribute("rel", "noreferrer");
 
     const settingsToggle = screen.getByRole("button", { name: "Settings" });
     expect(settingsToggle).toHaveAttribute("aria-expanded", "true");
