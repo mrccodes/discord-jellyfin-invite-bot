@@ -25,7 +25,11 @@ class Notifier(Protocol):
 
     async def notify_admin(self, text: str) -> None: ...
 
-    async def hide_invite_channel(self, discord_id: str) -> bool: ...
+    async def hide_invite_channel(self, discord_id: str) -> bool:
+        """Deprecated legacy channel-hiding path (only when legacy_hide_channels set)."""
+        ...
+
+    async def swap_onboarding_roles(self, discord_id: str) -> bool: ...
 
     async def grant_default_role(self, discord_id: str) -> bool: ...
 
@@ -103,9 +107,10 @@ class DiscordNotifier:
             log.exception("could not post to admin channel %s", channel_id)
 
     async def hide_invite_channel(self, discord_id: str) -> bool:
+        """Deprecated: legacy per-member channel hiding for upgraded installations."""
         settings = self.settings
         channel_id = settings.invites_channel_id
-        if not settings.hide_invite_channel or not channel_id:
+        if not settings.hide_invite_channel or not settings.legacy_hide_channels or not channel_id:
             return False
         uid = _to_int_id(discord_id)
         if uid is None:
@@ -159,8 +164,105 @@ class DiscordNotifier:
         log.info("hid #%s from discord user %s", getattr(channel, "name", "?"), uid)
         return True
 
+    async def swap_onboarding_roles(self, discord_id: str) -> bool:
+        settings = self.settings
+        onboarding_role_id = settings.onboarding_role_id
+        member_role_id = settings.member_role_id
+        if not onboarding_role_id and not member_role_id:
+            return True
+        if not member_role_id:
+            log.warning(
+                "role swap skipped for %s: member_role_id is not configured; "
+                "refusing to remove the onboarding role without a replacement",
+                discord_id,
+            )
+            return False
+        uid = _to_int_id(discord_id)
+        if uid is None:
+            return False
+        guild = self._resolve_guild()
+        if guild is None:
+            return False
+        try:
+            member = guild.get_member(uid)
+            if member is None:
+                member = await guild.fetch_member(uid)
+        except discord.NotFound:
+            return False
+        except discord.HTTPException as exc:
+            log.warning("role swap: could not fetch member %s: %s", discord_id, exc)
+            await self.notify_admin(f"⚠️ Could not swap onboarding roles for <@{uid}>: {exc}")
+            return False
+        if member is None:
+            return False
+
+        # Resolve the replacement role before removing anything.
+        member_role = guild.get_role(member_role_id)
+        if member_role is None:
+            try:
+                roles = await guild.fetch_roles()
+            except discord.HTTPException as exc:
+                log.warning("role swap: could not fetch roles: %s", exc)
+                await self.notify_admin(f"⚠️ Could not swap onboarding roles for <@{uid}>: {exc}")
+                return False
+            member_role = next((r for r in roles if getattr(r, "id", None) == member_role_id), None)
+        if member_role is None:
+            log.warning(
+                "member role id %s not found in guild %s",
+                member_role_id,
+                getattr(guild, "id", "?"),
+            )
+            await self.notify_admin(
+                f"⚠️ Member role id {member_role_id} does not exist in the server."
+            )
+            return False
+
+        member_roles = list(getattr(member, "roles", []) or ())
+        changed = False
+        try:
+            # Grant the member role first so a permission failure never leaves the
+            # member with neither role.
+            if not any(getattr(role, "id", None) == member_role_id for role in member_roles):
+                await member.add_roles(
+                    member_role, reason="onboarding complete; switched to member role"
+                )
+                changed = True
+            if onboarding_role_id:
+                role_to_remove = next(
+                    (
+                        role
+                        for role in member_roles
+                        if getattr(role, "id", None) == onboarding_role_id
+                    ),
+                    None,
+                )
+                if role_to_remove is not None:
+                    await member.remove_roles(
+                        role_to_remove,
+                        reason="onboarding complete; switching to member role",
+                    )
+                    changed = True
+        except discord.Forbidden:
+            log.warning(
+                "missing permission to swap roles for %s (need Manage Roles + role hierarchy)",
+                uid,
+            )
+            await self.notify_admin(
+                f"⚠️ Could not swap onboarding roles for <@{uid}>: give the bot "
+                "`Manage Roles` and make sure its role is above the onboarding and "
+                "member roles."
+            )
+            return False
+        except discord.NotFound:
+            return False
+        except discord.HTTPException as exc:
+            log.warning("role swap failed for %s: %s", discord_id, exc)
+            await self.notify_admin(f"⚠️ Could not swap onboarding roles for <@{uid}>: {exc}")
+            return False
+        return changed
+
     async def grant_default_role(self, discord_id: str) -> bool:
-        role_id = self.settings.user_default_discord_role_id
+        role_id = self.settings.onboarding_role_id
         if not role_id:
             return False
         uid = _to_int_id(discord_id)

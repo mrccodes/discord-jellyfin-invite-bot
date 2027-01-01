@@ -50,7 +50,7 @@ class MembershipService:
             },
         )
 
-        if self.settings.user_default_discord_role_id:
+        if self.settings.onboarding_role_id:
             try:
                 await self.notifier.grant_default_role(uid)
             except Exception:

@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
 import aiohttp
+
+from .secrets import SecretKeyError, validate_key
+
+BOOTSTRAP_ENV: tuple[str, ...] = (
+    "DATA_DIR",
+    "WEB_UI_PORT",
+    "USHURR_ENCRYPTION_KEY",
+    "LOG_LEVEL",
+)
 
 _REQUIRED_ENV: tuple[str, ...] = (
     "DISCORD_TOKEN",
@@ -77,6 +86,19 @@ class Settings:
     guestpass_expiry_action: str = "disable"
     kick_delete_seerr: bool = True
     webhooks_file: Path = Path("/data/webhooks.yaml")
+    onboarding_role_id: int | None = None
+    member_role_id: int | None = None
+    legacy_hide_channels: tuple[int, ...] = ()
+    web_ui_port: int = 8701
+    encryption_key: str | None = None
+    setting_sources: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # Keep the legacy role field and the new onboarding_role_id in sync.
+        if self.onboarding_role_id is None and self.user_default_discord_role_id is not None:
+            object.__setattr__(self, "onboarding_role_id", self.user_default_discord_role_id)
+        elif self.onboarding_role_id is not None:
+            object.__setattr__(self, "user_default_discord_role_id", self.onboarding_role_id)
 
     @property
     def state_path(self) -> Path:
@@ -99,10 +121,64 @@ class Settings:
         """Whether the Discord Server Members Intent is required.
 
         Blocklist rejoin detection is always available and relies on member join
-        events, so member events are always needed (auto-invite, default role,
-        blocklist detection and watch-role webhooks all depend on them).
+        events, so member events are always needed (role swaps, auto-invite,
+        onboarding default role, blocklist detection and watch-role webhooks all
+        depend on them).
         """
         return True
+
+
+def load_bootstrap_settings(env: Mapping[str, str] | None = None) -> Settings:
+    """Validate only the bootstrap environment variables needed to boot the Web UI."""
+    source: Mapping[str, str] = os.environ if env is None else env
+    errors: list[str] = []
+
+    def get(name: str) -> str:
+        value = source.get(name)
+        return value.strip() if isinstance(value, str) else ""
+
+    port_raw = get("WEB_UI_PORT")
+    web_ui_port = 8701
+    if port_raw:
+        try:
+            parsed_port = int(port_raw)
+        except ValueError:
+            errors.append(
+                f"env WEB_UI_PORT must be an integer between 1 and 65535, got {port_raw!r}"
+            )
+        else:
+            if 1 <= parsed_port <= 65535:
+                web_ui_port = parsed_port
+            else:
+                errors.append(
+                    f"env WEB_UI_PORT must be an integer between 1 and 65535, got {parsed_port!r}"
+                )
+
+    encryption_key: str | None = None
+    key_raw = get("USHURR_ENCRYPTION_KEY")
+    if key_raw:
+        try:
+            encryption_key = validate_key(key_raw)
+        except SecretKeyError as exc:
+            errors.append(f"env USHURR_ENCRYPTION_KEY: {exc}")
+
+    data_dir = Path(get("DATA_DIR") or "/data")
+    log_level = (get("LOG_LEVEL") or "INFO").upper()
+    if log_level not in _LOG_LEVELS:
+        errors.append(
+            f"env LOG_LEVEL must be one of {', '.join(sorted(_LOG_LEVELS))}, got {log_level!r}"
+        )
+
+    if errors:
+        raise ConfigError(errors)
+
+    return Settings(
+        data_dir=data_dir,
+        log_level=log_level,
+        web_ui_port=web_ui_port,
+        encryption_key=encryption_key,
+        webhooks_file=data_dir / "webhooks.yaml",
+    )
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -179,12 +255,14 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     guild_id = parse_optional_int("GUILD_ID")
     invites_channel_id = parse_optional_int("INVITES_CHANNEL_ID")
     hide_invite_channel = parse_bool("HIDE_INVITE_CHANNEL", True)
+    legacy_hide_channels = (
+        (invites_channel_id,) if hide_invite_channel and invites_channel_id is not None else ()
+    )
     auto_invite = parse_bool("AUTO_INVITE", True)
-    user_default_discord_role_id = parse_optional_int("USER_DEFAULT_DISCORD_ROLE_ID")
+    onboarding_role_id = parse_optional_int("USER_DEFAULT_DISCORD_ROLE_ID")
+    member_role_id = parse_optional_int("MEMBER_ROLE_ID")
     allowed_role_ids = frozenset(parse_int_list("ALLOWED_ROLE_IDS"))
     admin_channel_id = parse_optional_int("ADMIN_CHANNEL_ID")
-    self_serve = parse_bool("SELF_SERVE", True)
-    watch_role_ids = frozenset(parse_int_list("WATCH_ROLE_IDS"))
 
     wizarr_url = parse_url("WIZARR_URL")
     wizarr_public_url = parse_url("WIZARR_PUBLIC_URL")
@@ -240,17 +318,21 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             f"env LOG_LEVEL must be one of {', '.join(sorted(_LOG_LEVELS))}, got {log_level!r}"
         )
 
-    max_duration_days = parse_int("MAX_DURATION_DAYS", 365)
-    if max_duration_days < 1:
-        errors.append(f"env MAX_DURATION_DAYS must be >= 1, got {max_duration_days}")
+    web_ui_port = parse_int("WEB_UI_PORT", 8701)
+    if not 1 <= web_ui_port <= 65535:
+        errors.append(
+            f"env WEB_UI_PORT must be an integer between 1 and 65535, got {web_ui_port!r}"
+        )
 
-    guestpass_expiry_action = (get("GUESTPASS_EXPIRY_ACTION") or "disable").lower()
-    if guestpass_expiry_action not in ("disable", "delete"):
-        errors.append("env GUESTPASS_EXPIRY_ACTION must be 'disable' or 'delete'")
-    kick_delete_seerr = parse_bool("KICK_DELETE_SEERR", True)
+    encryption_key: str | None = None
+    key_raw = get("USHURR_ENCRYPTION_KEY")
+    if key_raw:
+        try:
+            encryption_key = validate_key(key_raw)
+        except SecretKeyError as exc:
+            errors.append(f"env USHURR_ENCRYPTION_KEY: {exc}")
 
-    webhooks_raw = get("WEBHOOKS_FILE")
-    webhooks_file = Path(webhooks_raw) if webhooks_raw else data_dir / "webhooks.yaml"
+    webhooks_file = data_dir / "webhooks.yaml"
 
     if errors:
         raise ConfigError(errors)
@@ -261,11 +343,11 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         invites_channel_id=invites_channel_id,
         hide_invite_channel=hide_invite_channel,
         auto_invite=auto_invite,
-        user_default_discord_role_id=user_default_discord_role_id,
+        user_default_discord_role_id=onboarding_role_id,
+        onboarding_role_id=onboarding_role_id,
+        member_role_id=member_role_id,
         allowed_role_ids=allowed_role_ids,
         admin_channel_id=admin_channel_id,
-        self_serve=self_serve,
-        watch_role_ids=watch_role_ids,
         wizarr_url=wizarr_url,
         wizarr_public_url=wizarr_public_url,
         wizarr_api_key=wizarr_api_key,
@@ -285,8 +367,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         poll_interval=poll_interval,
         data_dir=data_dir,
         log_level=log_level,
-        max_duration_days=max_duration_days,
-        guestpass_expiry_action=guestpass_expiry_action,
-        kick_delete_seerr=kick_delete_seerr,
         webhooks_file=webhooks_file,
+        legacy_hide_channels=legacy_hide_channels,
+        web_ui_port=web_ui_port,
+        encryption_key=encryption_key,
     )

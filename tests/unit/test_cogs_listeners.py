@@ -11,6 +11,7 @@ from usherr.models import TargetUser
 def _bot(settings) -> SimpleNamespace:
     onboarding = MagicMock()
     onboarding.backfill_hidden_channels = AsyncMock()
+    onboarding.backfill_role_swaps = AsyncMock()
     membership = MagicMock()
     membership.on_member_join = AsyncMock()
     membership.on_member_leave = AsyncMock()
@@ -31,6 +32,7 @@ async def test_on_ready_backfills_once_and_swallows_errors(make_settings) -> Non
     await cog.on_ready()
     await cog.on_ready()
     bot.onboarding.backfill_hidden_channels.assert_awaited_once_with()
+    bot.onboarding.backfill_role_swaps.assert_awaited_once_with()
 
     bot2 = _bot(make_settings())
     bot2.onboarding.backfill_hidden_channels = AsyncMock(
@@ -41,6 +43,22 @@ async def test_on_ready_backfills_once_and_swallows_errors(make_settings) -> Non
     await cog2.on_ready()
     assert cog2._backfilled is True
     bot2.onboarding.backfill_hidden_channels.assert_awaited_once()
+    bot2.onboarding.backfill_role_swaps.assert_awaited_once()
+
+    bot3 = _bot(make_settings())
+    bot3.onboarding.backfill_role_swaps = AsyncMock(
+        side_effect=RuntimeError("role backfill failed")
+    )
+    cog3 = ListenersCog(bot3)  # type: ignore[arg-type]
+    await cog3.on_ready()
+    bot3.onboarding.backfill_hidden_channels.assert_awaited_once()
+
+    # Missing onboarding service is a no-op.
+    bot4 = _bot(make_settings())
+    bot4.onboarding = None
+    cog4 = ListenersCog(bot4)  # type: ignore[arg-type]
+    await cog4.on_ready()
+    assert cog4._backfilled is True
 
 
 async def test_on_member_join_filters_and_calls_membership(make_settings) -> None:

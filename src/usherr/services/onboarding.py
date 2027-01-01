@@ -628,8 +628,12 @@ class OnboardingService:
                 },
             )
 
-        hidden = await self.notifier.hide_invite_channel(uid)
-        await self.repo.upsert_user(discord_user_id=uid, channel_hidden=hidden)
+        if not self.settings.legacy_hide_channels and self.settings.member_role_id:
+            role_swapped = await self.notifier.swap_onboarding_roles(uid)
+            await self.repo.upsert_user(discord_user_id=uid, role_swapped=role_swapped)
+        if self.settings.legacy_hide_channels:
+            hidden = await self.notifier.hide_invite_channel(uid)
+            await self.repo.upsert_user(discord_user_id=uid, channel_hidden=hidden)
         await self.webhooks.emit(
             "user.mapped",
             {
@@ -754,8 +758,13 @@ class OnboardingService:
             error_count=0,
             admin_notified=False,
         )
-        hidden = await self.notifier.hide_invite_channel(uid)
-        await self.repo.upsert_user(discord_user_id=uid, channel_hidden=hidden)
+        if not self.settings.legacy_hide_channels and self.settings.member_role_id:
+            role_swapped = await self.notifier.swap_onboarding_roles(uid)
+            await self.repo.upsert_user(discord_user_id=uid, role_swapped=role_swapped)
+        hidden: bool | None = None
+        if self.settings.legacy_hide_channels:
+            hidden = await self.notifier.hide_invite_channel(uid)
+            await self.repo.upsert_user(discord_user_id=uid, channel_hidden=hidden)
         await self._send_dm_safe(
             uid,
             "You're all set! Your Discord account is now linked to Seerr, so anything "
@@ -780,7 +789,7 @@ class OnboardingService:
         msg = f"Linked {target.display_name} to Seerr user **{display}** (#{seerr_id})."
         if hidden is True:
             msg += " The invites channel is hidden from them."
-        elif self.settings.hide_invite_channel and self.settings.invites_channel_id:
+        elif self.settings.legacy_hide_channels and self.settings.invites_channel_id:
             msg += " (Couldn't hide the invites channel — check logs/admin channel.)"
         log.info(
             "manually linked discord %s (%s) -> seerr %s (%s)",
@@ -805,3 +814,14 @@ class OnboardingService:
             uid = str(user["discord_user_id"])
             hidden = await self.notifier.hide_invite_channel(uid)
             await self.repo.upsert_user(discord_user_id=uid, channel_hidden=hidden)
+
+    async def backfill_role_swaps(self) -> None:
+        if self.settings.legacy_hide_channels or self.settings.member_role_id is None:
+            return
+        users = await self.repo.list_users(statuses=("mapped",))
+        for user in users:
+            if user.get("role_swapped") is True or user.get("role_swapped") == 1:
+                continue
+            uid = str(user["discord_user_id"])
+            swapped = await self.notifier.swap_onboarding_roles(uid)
+            await self.repo.upsert_user(discord_user_id=uid, role_swapped=swapped)

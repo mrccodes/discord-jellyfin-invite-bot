@@ -47,9 +47,16 @@ class ListenersCog(commands.Cog):
         try:
             onboarding = self.bot.onboarding
             if onboarding is not None:
-                await onboarding.backfill_hidden_channels()
+                try:
+                    await onboarding.backfill_hidden_channels()
+                except Exception:
+                    log.exception("could not backfill hidden invite channels")
+                try:
+                    await onboarding.backfill_role_swaps()
+                except Exception:
+                    log.exception("could not backfill onboarding role swaps")
         except Exception:
-            log.exception("could not backfill hidden invite channels")
+            log.exception("could not run startup backfill")
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member) -> None:

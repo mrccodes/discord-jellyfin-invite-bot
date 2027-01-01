@@ -18,8 +18,10 @@ from usherr.models import (
     RelayFile,
     TargetUser,
 )
+from usherr.secrets import SecretStore
 from usherr.services.onboarding import OnboardingService
 from usherr.services.webhooks import WebhookService
+from usherr.settings_store import ConfigStore
 from usherr.state import Repository
 
 
@@ -925,7 +927,10 @@ async def test_poll_invitations_used_provisions_and_maps(
     assert user["mapped_at"] == fake_clock.iso()
     assert user["error"] is None
     assert user["error_count"] == 0
-    assert user["channel_hidden"] == 1
+    assert user["channel_hidden"] is None
+    assert user["role_swapped"] is None
+    assert fake_notifier.hidden == []
+    assert fake_notifier.swapped == []
     assert fakes.seerr.ensure_calls == [("jf-1", "alice")]
     assert fakes.questorr.mappings == [
         {
@@ -937,7 +942,6 @@ async def test_poll_invitations_used_provisions_and_maps(
             "seerrDisplayName": "alice",
         }
     ]
-    assert "123" in fake_notifier.hidden
     assert any("You're all set!" in dm["text"] for dm in fake_notifier.dms)
     assert any("Mapped" in msg for msg in fake_notifier.admin_messages)
     events = await _events(repository)
@@ -1035,6 +1039,45 @@ async def test_provision_resolves_used_by_object_and_resets_errors(
     assert mapped["admin_notified"] == 0
 
 
+async def test_provision_legacy_hide_compat_path(
+    make_settings, repository, fake_notifier, fake_clock, fakes
+) -> None:
+    settings = make_settings(
+        hide_invite_channel=True,
+        invites_channel_id=222,
+        legacy_hide_channels=(222,),
+        onboarding_role_id=333,
+        member_role_id=444,
+    )
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    service = make_onboarding(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+    inv = await _seed_pending_invite(repository, status="used", user_status="used")
+    fakes.jellyfin.users = [{"Id": "jf-1", "Name": "alice"}]
+    await service.provision(inv, "alice")
+    user = await repository.get_user("123")
+    assert user is not None
+    assert user["role_swapped"] is None
+    assert user["channel_hidden"] == 1
+    assert fake_notifier.swapped == []
+    assert "123" in fake_notifier.hidden
+
+
+async def test_provision_role_swap_failure_persists_false(
+    make_settings, repository, fake_notifier, fake_clock, fakes
+) -> None:
+    settings = make_settings(onboarding_role_id=333, member_role_id=444)
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    service = make_onboarding(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+    fake_notifier.swap_result = False
+    inv = await _seed_pending_invite(repository, status="used", user_status="used")
+    fakes.jellyfin.users = [{"Id": "jf-1", "Name": "alice"}]
+    await service.provision(inv, "alice")
+    user = await repository.get_user("123")
+    assert user is not None
+    assert user["status"] == "mapped"
+    assert user["role_swapped"] == 0
+
+
 async def test_provision_guestpass_pending_to_active_starts_clock(
     repository, fake_notifier, fake_clock, fakes, onboarding
 ) -> None:
@@ -1111,7 +1154,13 @@ async def test_provision_seerr_missing_and_questorr_error_count(
 async def test_link_existing_success(
     make_settings, repository, fake_notifier, fake_clock, fakes
 ) -> None:
-    settings = make_settings(hide_invite_channel=True, invites_channel_id=222)
+    settings = make_settings(
+        hide_invite_channel=True,
+        invites_channel_id=222,
+        legacy_hide_channels=(222,),
+        onboarding_role_id=333,
+        member_role_id=444,
+    )
     hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
     service = make_onboarding(settings, repository, fake_notifier, fake_clock, fakes, hooks)
     old_inv = await _seed_pending_invite(repository)
@@ -1147,7 +1196,9 @@ async def test_link_existing_success(
     assert user["seerr_user_id"] == "7"
     assert user["mapped_at"] == fake_clock.iso()
     assert user["channel_hidden"] == 1
+    assert user["role_swapped"] is None
     assert "123" in fake_notifier.hidden
+    assert fake_notifier.swapped == []
     assert any("You're all set!" in dm["text"] for dm in fake_notifier.dms)
     assert any(
         "Manually linked" in msg and "admin#1" in msg for msg in fake_notifier.admin_messages
@@ -1155,6 +1206,25 @@ async def test_link_existing_success(
     events = await _events(repository)
     assert [e["type"] for e in events] == ["user.mapped"]
     assert events[0]["data"]["seerr_user_id"] == "7"
+
+
+async def test_link_existing_role_swap_only_skips_legacy_hide(
+    make_settings, repository, fake_notifier, fake_clock, fakes
+) -> None:
+    settings = make_settings(onboarding_role_id=333, member_role_id=444)
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    service = make_onboarding(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+    fakes.questorr.seerr_users_result = [{"id": 7, "username": "alice"}]
+    result = await service.link_existing(make_target(), "7")
+    assert result.ok is True
+    assert "hidden from them" not in result.user_facing
+    user = await repository.get_user("123")
+    assert user is not None
+    assert user["status"] == "mapped"
+    assert user["role_swapped"] == 1
+    assert user["channel_hidden"] is None
+    assert "123" in fake_notifier.swapped
+    assert fake_notifier.hidden == []
 
 
 async def test_link_existing_matches_and_errors(
@@ -1197,7 +1267,11 @@ async def test_link_existing_matches_and_errors(
 async def test_link_existing_tolerates_missing_invite_and_hide_failure(
     make_settings, repository, fake_notifier, fake_clock, fakes
 ) -> None:
-    settings = make_settings(hide_invite_channel=True, invites_channel_id=222)
+    settings = make_settings(
+        hide_invite_channel=True,
+        invites_channel_id=222,
+        legacy_hide_channels=(222,),
+    )
     hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
     service = make_onboarding(settings, repository, fake_notifier, fake_clock, fakes, hooks)
     await _seed_pending_invite(repository)
@@ -1208,13 +1282,19 @@ async def test_link_existing_tolerates_missing_invite_and_hide_failure(
     assert result.ok is True
     assert "Couldn't hide the invites channel" in result.user_facing
     user = await repository.get_user("123")
-    assert user is not None and user["channel_hidden"] == 0
+    assert user is not None
+    assert user["channel_hidden"] == 0
+    assert user["role_swapped"] is None
 
 
 async def test_backfill_hidden_channels(
     make_settings, repository, fake_notifier, fake_clock, fakes
 ) -> None:
-    settings = make_settings(hide_invite_channel=True, invites_channel_id=222)
+    settings = make_settings(
+        hide_invite_channel=True,
+        invites_channel_id=222,
+        legacy_hide_channels=(222,),
+    )
     hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
     service = make_onboarding(settings, repository, fake_notifier, fake_clock, fakes, hooks)
     await repository.upsert_user(discord_user_id="1", status="mapped", channel_hidden=None)
@@ -1229,12 +1309,99 @@ async def test_backfill_hidden_channels(
     assert (await repository.get_user("4"))["channel_hidden"] is None
 
     # Disabled hiding is a no-op.
-    settings2 = make_settings(hide_invite_channel=False, invites_channel_id=222)
+    settings2 = make_settings(
+        hide_invite_channel=False,
+        invites_channel_id=222,
+        legacy_hide_channels=(222,),
+    )
     hooks2, _ = make_webhooks(repository, fake_notifier, fake_clock)
     service2 = make_onboarding(settings2, repository, fake_notifier, fake_clock, fakes, hooks2)
     before = list(fake_notifier.hidden)
     await service2.backfill_hidden_channels()
     assert fake_notifier.hidden == before
+
+
+async def test_backfill_role_swaps(
+    make_settings, repository, fake_notifier, fake_clock, fakes
+) -> None:
+    settings = make_settings(onboarding_role_id=333, member_role_id=444)
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    service = make_onboarding(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+    await repository.upsert_user(discord_user_id="1", status="mapped", role_swapped=None)
+    await repository.upsert_user(discord_user_id="2", status="mapped", role_swapped=True)
+    await repository.upsert_user(discord_user_id="3", status="mapped", role_swapped=False)
+    await repository.upsert_user(discord_user_id="4", status="pending")
+
+    await service.backfill_role_swaps()
+    assert set(fake_notifier.swapped) == {"1", "3"}
+    assert (await repository.get_user("1"))["role_swapped"] == 1
+    assert (await repository.get_user("2"))["role_swapped"] == 1
+    assert (await repository.get_user("3"))["role_swapped"] == 1
+    assert (await repository.get_user("4"))["role_swapped"] is None
+
+    # A failed swap is persisted and retried on the next backfill.
+    fake_notifier.swap_result = False
+    await repository.upsert_user(discord_user_id="5", status="mapped", role_swapped=None)
+    await service.backfill_role_swaps()
+    assert (await repository.get_user("5"))["role_swapped"] == 0
+    assert fake_notifier.swap_result is False
+
+    # Legacy compat or missing member role must not touch roles at all.
+    legacy_settings = make_settings(
+        onboarding_role_id=333,
+        legacy_hide_channels=(222,),
+    )
+    hooks3, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    legacy_service = make_onboarding(
+        legacy_settings, repository, fake_notifier, fake_clock, fakes, hooks3
+    )
+    await repository.upsert_user(discord_user_id="6", status="mapped", role_swapped=None)
+    fake_notifier.swapped.clear()
+    await legacy_service.backfill_role_swaps()
+    assert fake_notifier.swapped == []
+    assert (await repository.get_user("6"))["role_swapped"] is None
+
+    no_member_settings = make_settings(onboarding_role_id=333, member_role_id=None)
+    hooks4, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    no_member_service = make_onboarding(
+        no_member_settings, repository, fake_notifier, fake_clock, fakes, hooks4
+    )
+    await no_member_service.backfill_role_swaps()
+    assert fake_notifier.swapped == []
+    assert (await repository.get_user("6"))["role_swapped"] is None
+
+
+async def test_main_branch_upgrade_seed_keeps_existing_roles_untouched(
+    base_env, repository, fake_notifier, fake_clock, fakes
+) -> None:
+    store = ConfigStore(repository, SecretStore(), env=base_env)
+    settings = await store.initialize()
+    assert settings.legacy_hide_channels == (222222222222222222,)
+    assert settings.onboarding_role_id == 333333333333333333
+    assert settings.member_role_id is None
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    service = make_onboarding(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+
+    await repository.upsert_user(
+        discord_user_id="1", status="mapped", role_swapped=None, channel_hidden=None
+    )
+    await service.backfill_role_swaps()
+    assert fake_notifier.swapped == []
+    assert (await repository.get_user("1"))["role_swapped"] is None
+
+    inv = await _seed_pending_invite(
+        repository, uid="9", invite_id="99", code="c99", status="used", user_status="used"
+    )
+    fakes.jellyfin.users = [{"Id": "jf-9", "Name": "newbie"}]
+    fakes.seerr.ensure_result = {"id": 99, "username": "newbie"}
+    await service.provision(inv, "newbie")
+    provisioned = await repository.get_user("9")
+    assert provisioned is not None
+    assert provisioned["status"] == "mapped"
+    assert provisioned["role_swapped"] is None
+    assert provisioned["channel_hidden"] == 1
+    assert fake_notifier.swapped == []
+    assert "9" in fake_notifier.hidden
 
 
 async def test_poll_skips_kicked_guestpass_expired_and_blocklisted_users(

@@ -18,7 +18,7 @@ def test_load_settings_full_valid(base_env: dict[str, str]) -> None:
     assert settings.allowed_role_ids == frozenset({444, 555})
     assert settings.admin_channel_id == 666666666666666666
     assert settings.self_serve is True
-    assert settings.watch_role_ids == frozenset({777, 888})
+    assert settings.watch_role_ids == frozenset()
     assert settings.wizarr_url == "http://wizarr.local:5690"
     assert settings.wizarr_public_url == "https://join.example.test"
     assert settings.wizarr_api_key == "wizarr-api-key"
@@ -38,9 +38,9 @@ def test_load_settings_full_valid(base_env: dict[str, str]) -> None:
     assert settings.poll_interval == 45
     assert settings.data_dir == Path(base_env["DATA_DIR"])
     assert settings.log_level == "DEBUG"
-    assert settings.max_duration_days == 30
-    assert settings.guestpass_expiry_action == "delete"
-    assert settings.kick_delete_seerr is False
+    assert settings.max_duration_days == 365
+    assert settings.guestpass_expiry_action == "disable"
+    assert settings.kick_delete_seerr is True
     assert settings.webhooks_file == Path(base_env["DATA_DIR"]) / "webhooks.yaml"
 
 
@@ -84,7 +84,7 @@ def test_load_settings_defaults_with_required_only() -> None:
     assert settings.webhooks_file == Path("/data/webhooks.yaml")
 
 
-def test_webhooks_file_explicit_wins() -> None:
+def test_v1_only_env_vars_are_ignored_and_defaults_kept() -> None:
     env = {
         "DISCORD_TOKEN": "token",
         "WIZARR_URL": "http://wizarr",
@@ -99,10 +99,20 @@ def test_webhooks_file_explicit_wins() -> None:
         "QUESTORR_USERNAME": "user",
         "QUESTORR_PASSWORD": "pass",
         "DATA_DIR": "/srv/usherr",
+        "SELF_SERVE": "false",
+        "WATCH_ROLE_IDS": "777,888",
+        "MAX_DURATION_DAYS": "not-an-int",
+        "GUESTPASS_EXPIRY_ACTION": "bogus",
+        "KICK_DELETE_SEERR": "maybe",
         "WEBHOOKS_FILE": "/etc/usherr/hooks.yaml",
     }
     settings = load_settings(env)
-    assert settings.webhooks_file == Path("/etc/usherr/hooks.yaml")
+    assert settings.webhooks_file == Path("/srv/usherr/webhooks.yaml")
+    assert settings.self_serve is True
+    assert settings.watch_role_ids == frozenset()
+    assert settings.max_duration_days == 365
+    assert settings.guestpass_expiry_action == "disable"
+    assert settings.kick_delete_seerr is True
     assert settings.state_path == Path("/srv/usherr/usherr.db")
     assert settings.legacy_state_path == Path("/srv/usherr/state.json")
 
@@ -200,15 +210,15 @@ def test_wizarr_expires_days_invalid(raw: str, base_env: dict[str, str]) -> None
 @pytest.mark.parametrize("raw", ["1", "true", "YES", "On", " true "])
 def test_bool_true_values(raw: str, base_env: dict[str, str]) -> None:
     env = dict(base_env)
-    env["SELF_SERVE"] = raw
-    assert load_settings(env).self_serve is True
+    env["AUTO_INVITE"] = raw
+    assert load_settings(env).auto_invite is True
 
 
 @pytest.mark.parametrize("raw", ["0", "false", "NO", "off", " Off "])
 def test_bool_false_values(raw: str, base_env: dict[str, str]) -> None:
     env = dict(base_env)
-    env["SELF_SERVE"] = raw
-    assert load_settings(env).self_serve is False
+    env["AUTO_INVITE"] = raw
+    assert load_settings(env).auto_invite is False
 
 
 def test_invalid_bool(base_env: dict[str, str]) -> None:
@@ -303,8 +313,6 @@ def test_aggregates_all_problems(base_env: dict[str, str]) -> None:
     env["WIZARR_EXPIRES_DAYS"] = "5"
     env["POLL_INTERVAL"] = "9"
     env["LOG_LEVEL"] = "VERBOSE"
-    env["MAX_DURATION_DAYS"] = "0"
-    env["GUESTPASS_EXPIRY_ACTION"] = "keep"
     with pytest.raises(ConfigError) as exc_info:
         load_settings(env)
     joined = "\n".join(exc_info.value.errors)
@@ -316,8 +324,6 @@ def test_aggregates_all_problems(base_env: dict[str, str]) -> None:
     assert "WIZARR_EXPIRES_DAYS must be 1, 7, 30 or null" in joined
     assert "POLL_INTERVAL must be >= 10" in joined
     assert "LOG_LEVEL must be one of" in joined
-    assert "MAX_DURATION_DAYS must be >= 1" in joined
-    assert "GUESTPASS_EXPIRY_ACTION must be 'disable' or 'delete'" in joined
 
 
 def test_secret_values_not_in_error_message(base_env: dict[str, str]) -> None:
@@ -329,13 +335,6 @@ def test_secret_values_not_in_error_message(base_env: dict[str, str]) -> None:
     message = str(exc_info.value)
     assert "super-secret-password" not in message
     assert exc_info.value.errors
-
-
-@pytest.mark.parametrize("raw", ["disable", "DISABLE", "delete", " Delete "])
-def test_guestpass_expiry_action_valid(raw: str, base_env: dict[str, str]) -> None:
-    env = dict(base_env)
-    env["GUESTPASS_EXPIRY_ACTION"] = raw
-    assert load_settings(env).guestpass_expiry_action == raw.strip().lower()
 
 
 @pytest.mark.parametrize("raw", ["10", "100"])
@@ -351,14 +350,6 @@ def test_invalid_poll_interval_int(base_env: dict[str, str]) -> None:
     with pytest.raises(ConfigError) as exc_info:
         load_settings(env)
     assert any("POLL_INTERVAL must be an integer" in e for e in exc_info.value.errors)
-
-
-def test_invalid_max_duration_days_int(base_env: dict[str, str]) -> None:
-    env = dict(base_env)
-    env["MAX_DURATION_DAYS"] = "many"
-    with pytest.raises(ConfigError) as exc_info:
-        load_settings(env)
-    assert any("MAX_DURATION_DAYS must be an integer" in e for e in exc_info.value.errors)
 
 
 def test_config_error_accepts_string() -> None:

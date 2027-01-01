@@ -208,7 +208,8 @@ async def test_join_gate_invite_redeem_mapping_flow(
     assert mapped["jellyfin_username"] == "alice"
     assert mapped["seerr_user_id"] == "77"
     assert mapped["mapped_at"] == fake_clock.iso()
-    assert mapped["channel_hidden"] == 1
+    assert mapped["channel_hidden"] is None
+    assert mapped["role_swapped"] is None
     used_invite = await repository.get_invitation("123")
     assert used_invite is not None
     assert used_invite["status"] == "used"
@@ -223,7 +224,8 @@ async def test_join_gate_invite_redeem_mapping_flow(
         "seerrUsername": "alice",
         "seerrDisplayName": "Alice",
     }
-    assert "123" in fake_notifier.hidden
+    assert fake_notifier.hidden == []
+    assert fake_notifier.swapped == []
     assert any("You're all set!" in dm["text"] for dm in fake_notifier.dms)
     assert any("Mapped" in msg for msg in fake_notifier.admin_messages)
     event_types = await _event_types(repository)

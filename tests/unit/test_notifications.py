@@ -33,6 +33,7 @@ async def test_discord_notifier_methods_exist(make_settings) -> None:
         "send_dm",
         "notify_admin",
         "hide_invite_channel",
+        "swap_onboarding_roles",
         "grant_default_role",
         "kick_member",
     ):
@@ -151,7 +152,11 @@ async def test_notify_admin_swallows_errors(make_settings) -> None:
 
 
 def _hide_channel_fixture(make_settings, monkeypatch):
-    settings = make_settings(invites_channel_id=222, hide_invite_channel=True)
+    settings = make_settings(
+        invites_channel_id=222,
+        hide_invite_channel=True,
+        legacy_hide_channels=(222,),
+    )
     bot = _make_bot(settings)
     guild = MagicMock()
     member = MagicMock()
@@ -186,15 +191,27 @@ async def test_hide_invite_channel_success(make_settings, monkeypatch) -> None:
 
 async def test_hide_invite_channel_disabled_or_unconfigured(make_settings, monkeypatch) -> None:
     notifier, bot, *_ = _hide_channel_fixture(make_settings, monkeypatch)
-    notifier.bot.settings = make_settings(hide_invite_channel=False, invites_channel_id=222)
+    notifier.bot.settings = make_settings(
+        hide_invite_channel=False, invites_channel_id=222, legacy_hide_channels=(222,)
+    )
     assert await notifier.hide_invite_channel("123") is False
     assert bot.get_channel.call_count == 0
 
-    notifier.bot.settings = make_settings(hide_invite_channel=True, invites_channel_id=None)
+    notifier.bot.settings = make_settings(
+        hide_invite_channel=True, invites_channel_id=None, legacy_hide_channels=(222,)
+    )
     assert await notifier.hide_invite_channel("123") is False
     assert bot.get_channel.call_count == 0
 
-    notifier.bot.settings = make_settings(hide_invite_channel=True, invites_channel_id=222)
+    notifier.bot.settings = make_settings(
+        hide_invite_channel=True, invites_channel_id=222, legacy_hide_channels=()
+    )
+    assert await notifier.hide_invite_channel("123") is False
+    assert bot.get_channel.call_count == 0
+
+    notifier.bot.settings = make_settings(
+        hide_invite_channel=True, invites_channel_id=222, legacy_hide_channels=(222,)
+    )
     assert await notifier.hide_invite_channel("bad-id") is False
 
 
@@ -252,6 +269,178 @@ async def test_hide_invite_channel_forbidden_notifies_admin(make_settings, monke
     channel.set_permissions = AsyncMock(side_effect=_http_error(discord.HTTPException, 500))
     assert await notifier.hide_invite_channel("123") is False
     notify_admin.assert_not_awaited()
+
+
+def _swap_fixture(make_settings, monkeypatch):
+    settings = make_settings(guild_id=111, onboarding_role_id=333, member_role_id=444)
+    bot = _make_bot(settings)
+    guild = MagicMock()
+    guild.id = 111
+    member = MagicMock()
+    member.id = 555
+    old_role = MagicMock()
+    old_role.id = 333
+    new_role = MagicMock()
+    new_role.id = 444
+    member.roles = [old_role]
+    member.remove_roles = AsyncMock()
+    member.add_roles = AsyncMock()
+    guild.get_member = MagicMock(return_value=member)
+    guild.fetch_member = AsyncMock(return_value=member)
+    roles = {333: old_role, 444: new_role}
+    guild.get_role = MagicMock(side_effect=lambda role_id: roles.get(role_id))
+    guild.fetch_roles = AsyncMock(return_value=[old_role, new_role])
+    bot.get_guild.return_value = guild
+    notifier = DiscordNotifier(bot)
+    notify_admin = AsyncMock()
+    monkeypatch.setattr(notifier, "notify_admin", notify_admin)
+    return notifier, bot, guild, member, old_role, new_role, notify_admin
+
+
+async def test_swap_onboarding_roles_success(make_settings, monkeypatch) -> None:
+    notifier, bot, guild, member, old_role, new_role, notify_admin = _swap_fixture(
+        make_settings, monkeypatch
+    )
+    assert await notifier.swap_onboarding_roles("555") is True
+    bot.get_guild.assert_called_once_with(111)
+    member.remove_roles.assert_awaited_once_with(
+        old_role, reason="onboarding complete; switching to member role"
+    )
+    member.add_roles.assert_awaited_once_with(
+        new_role, reason="onboarding complete; switched to member role"
+    )
+    notify_admin.assert_not_awaited()
+
+    # Already swapped: nothing to change.
+    member.remove_roles.reset_mock()
+    member.add_roles.reset_mock()
+    member.roles = [new_role]
+    assert await notifier.swap_onboarding_roles("555") is False
+    member.remove_roles.assert_not_awaited()
+    member.add_roles.assert_not_awaited()
+
+
+async def test_swap_onboarding_roles_no_roles_configured(make_settings) -> None:
+    notifier, bot, *_ = _swap_fixture(make_settings, MagicMock())
+    notifier.bot.settings = make_settings(onboarding_role_id=None, member_role_id=None)
+    assert await notifier.swap_onboarding_roles("not-an-id") is True
+    assert bot.get_guild.call_count == 0
+
+    notifier.bot.settings = make_settings(onboarding_role_id=333, member_role_id=None)
+    assert await notifier.swap_onboarding_roles("bad-id") is False
+
+
+async def test_swap_onboarding_roles_member_lookup_paths(make_settings, monkeypatch) -> None:
+    notifier, bot, guild, member, old_role, new_role, notify_admin = _swap_fixture(
+        make_settings, monkeypatch
+    )
+    guild.get_member.return_value = None
+    assert await notifier.swap_onboarding_roles("555") is True
+    guild.fetch_member.assert_awaited_once_with(555)
+
+    guild.fetch_member.side_effect = _http_error(discord.NotFound, 404)
+    assert await notifier.swap_onboarding_roles("555") is False
+
+    guild.fetch_member.side_effect = _http_error(discord.HTTPException, 500)
+    assert await notifier.swap_onboarding_roles("555") is False
+    notify_admin.assert_awaited_once()
+    notify_admin.reset_mock()
+
+    guild.fetch_member.side_effect = None
+    guild.fetch_member.return_value = None
+    assert await notifier.swap_onboarding_roles("555") is False
+
+    # Guild fallback and missing guild.
+    guild.get_member.return_value = member
+    guild.fetch_member.return_value = member
+    bot.get_guild.return_value = None
+    bot.guilds = [guild]
+    assert await notifier.swap_onboarding_roles("555") is True
+    bot.guilds = []
+    assert await notifier.swap_onboarding_roles("555") is False
+
+
+async def test_swap_onboarding_roles_missing_member_role(make_settings, monkeypatch) -> None:
+    notifier, bot, guild, member, old_role, new_role, notify_admin = _swap_fixture(
+        make_settings, monkeypatch
+    )
+    guild.get_role.side_effect = None
+    guild.get_role.return_value = None
+    guild.fetch_roles.return_value = []
+    assert await notifier.swap_onboarding_roles("555") is False
+    guild.fetch_roles.assert_awaited_once()
+    notify_admin.assert_awaited_once()
+    assert "does not exist" in notify_admin.await_args.args[0]
+
+    notify_admin.reset_mock()
+    guild.fetch_roles.side_effect = _http_error(discord.HTTPException, 500)
+    assert await notifier.swap_onboarding_roles("555") is False
+    notify_admin.assert_awaited_once()
+    guild.fetch_roles.side_effect = None
+
+    # Role found via fetch_roles works.
+    notify_admin.reset_mock()
+    member.roles = []
+    guild.fetch_roles.return_value = [old_role, new_role]
+    assert await notifier.swap_onboarding_roles("555") is True
+    notify_admin.assert_not_awaited()
+
+
+async def test_swap_onboarding_roles_requires_member_role(
+    make_settings, monkeypatch, caplog
+) -> None:
+    notifier, bot, guild, member, old_role, new_role, notify_admin = _swap_fixture(
+        make_settings, monkeypatch
+    )
+    notifier.bot.settings = make_settings(guild_id=111, onboarding_role_id=333, member_role_id=None)
+    with caplog.at_level("WARNING", logger="usherr.notifications"):
+        assert await notifier.swap_onboarding_roles("555") is False
+    member.remove_roles.assert_not_awaited()
+    member.add_roles.assert_not_awaited()
+    notify_admin.assert_not_awaited()
+    assert "member_role_id" in caplog.text
+
+
+async def test_swap_onboarding_roles_missing_member_role_keeps_onboarding_role(
+    make_settings, monkeypatch
+) -> None:
+    notifier, bot, guild, member, old_role, new_role, notify_admin = _swap_fixture(
+        make_settings, monkeypatch
+    )
+    guild.get_role.side_effect = None
+    guild.get_role.return_value = None
+    guild.fetch_roles.return_value = []
+    assert await notifier.swap_onboarding_roles("555") is False
+    member.remove_roles.assert_not_awaited()
+    member.add_roles.assert_not_awaited()
+
+
+async def test_swap_onboarding_roles_forbidden_and_http_errors(make_settings, monkeypatch) -> None:
+    notifier, bot, guild, member, old_role, new_role, notify_admin = _swap_fixture(
+        make_settings, monkeypatch
+    )
+    member.remove_roles = AsyncMock(side_effect=_http_error(discord.Forbidden, 403))
+    assert await notifier.swap_onboarding_roles("555") is False
+    notify_admin.assert_awaited_once()
+    message = notify_admin.await_args.args[0]
+    assert "Could not swap onboarding roles" in message
+    assert "<@555>" in message
+
+    notify_admin.reset_mock()
+    member.remove_roles = AsyncMock(side_effect=_http_error(discord.NotFound, 404))
+    assert await notifier.swap_onboarding_roles("555") is False
+    notify_admin.assert_not_awaited()
+
+    notify_admin.reset_mock()
+    member.remove_roles = AsyncMock(side_effect=_http_error(discord.HTTPException, 500))
+    assert await notifier.swap_onboarding_roles("555") is False
+    notify_admin.assert_awaited_once()
+
+    notify_admin.reset_mock()
+    member.remove_roles = AsyncMock()
+    member.add_roles = AsyncMock(side_effect=_http_error(discord.Forbidden, 403))
+    assert await notifier.swap_onboarding_roles("555") is False
+    notify_admin.assert_awaited_once()
 
 
 def _grant_fixture(make_settings, monkeypatch):

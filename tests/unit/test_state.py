@@ -1103,3 +1103,193 @@ async def test_suspension_and_guestpass_compare_and_set_helpers(settings) -> Non
             )
     finally:
         await repo.close()
+
+
+async def test_schema_v2_migration_from_v1_preserves_data(tmp_path: Path) -> None:
+    db_path = tmp_path / "v1.db"
+    connection = await aiosqlite.connect(db_path)
+    await connection.execute(
+        "CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+    )
+    for statement in MIGRATIONS[0][1]:
+        await connection.execute(statement)
+    await connection.execute(
+        "INSERT INTO schema_version (version, applied_at) VALUES (1, '2026-01-01T00:00:00+00:00')"
+    )
+    await connection.execute(
+        "INSERT INTO users (discord_user_id, status, created_at) "
+        "VALUES ('1', 'mapped', '2026-01-01T00:00:00+00:00')"
+    )
+    await connection.commit()
+    await connection.close()
+
+    repo = Repository(db_path)
+    await repo.initialize()
+    try:
+        async with repo.read() as conn:
+            cursor = await conn.execute("SELECT version FROM schema_version ORDER BY version")
+            versions = [int(row[0]) for row in await cursor.fetchall()]
+            cursor = await conn.execute("PRAGMA table_info(users)")
+            user_columns = {row[1] for row in await cursor.fetchall()}
+        assert versions == [1, 2]
+        assert {"role_swapped", "channel_hidden"} <= user_columns
+        assert {"settings", "webhooks"} <= await _table_names(repo)
+        user = await repo.get_user("1")
+        assert user is not None
+        assert user["status"] == "mapped"
+        assert user["role_swapped"] is None
+    finally:
+        await repo.close()
+
+
+async def test_settings_crud_bulk_and_delete(settings) -> None:
+    repo = Repository(settings.state_path)
+    await repo.initialize()
+    try:
+        assert await repo.get_setting("discord.token") is None
+        assert await repo.list_settings() == []
+        assert await repo.get_settings_map() == {}
+
+        created = await repo.set_setting("discord.token", '"secret"', encrypted=1, source="ui")
+        assert created["key"] == "discord.token"
+        assert created["value"] == '"secret"'
+        assert created["encrypted"] == 1
+        assert created["source"] == "ui"
+        assert created["updated_at"]
+
+        updated = await repo.set_setting(
+            "discord.token", '"rotated"', encrypted=False, source="env"
+        )
+        assert updated["value"] == '"rotated"'
+        assert updated["encrypted"] == 0
+        assert updated["source"] == "env"
+
+        await repo.set_settings_bulk(
+            [
+                {"key": "wizarr.url", "value": '"http://wizarr"', "source": "env"},
+                {
+                    "key": "jellyfin.api_key",
+                    "value": "ciphertext",
+                    "encrypted": True,
+                    "source": "ui",
+                },
+            ]
+        )
+        await repo.set_settings_bulk([])
+        rows = await repo.get_settings_map()
+        assert set(rows) == {"discord.token", "wizarr.url", "jellyfin.api_key"}
+        assert rows["wizarr.url"]["source"] == "env"
+        assert rows["wizarr.url"]["encrypted"] == 0
+        assert rows["jellyfin.api_key"]["encrypted"] == 1
+        assert [row["key"] for row in await repo.list_settings()] == [
+            "discord.token",
+            "jellyfin.api_key",
+            "wizarr.url",
+        ]
+
+        assert await repo.delete_setting("discord.token") is True
+        assert await repo.delete_setting("discord.token") is False
+        assert await repo.get_setting("discord.token") is None
+        assert set(await repo.get_settings_map()) == {"wizarr.url", "jellyfin.api_key"}
+    finally:
+        await repo.close()
+
+
+async def test_webhooks_crud_and_validation(settings) -> None:
+    repo = Repository(settings.state_path)
+    await repo.initialize()
+    try:
+        assert await repo.list_webhooks() == []
+        created = await repo.create_webhook(
+            name="audit",
+            url="https://hooks.test/audit",
+            events=["user.mapped", "invite.created"],
+            headers={"X-Token": "secret"},
+            payload={"ok": True},
+            enabled="yes",
+            gate="0",
+            timeout_seconds="15",
+            retries="3",
+        )
+        assert created["id"] == 1
+        assert created["name"] == "audit"
+        assert created["enabled"] == 1
+        assert created["gate"] == 0
+        assert created["timeout_seconds"] == 15
+        assert created["retries"] == 3
+        assert json.loads(created["events"]) == ["user.mapped", "invite.created"]
+        assert json.loads(created["headers"]) == {"X-Token": "secret"}
+        assert json.loads(created["payload"]) == {"ok": True}
+        assert created["method"] == "POST"
+        assert created["gate_failure"] == "block"
+        assert created["secret"] is None
+        assert created["created_at"] == created["updated_at"]
+
+        second = await repo.create_webhook(name="disabled", url="https://hooks.test/off")
+        assert second["id"] == 2
+        assert second["enabled"] == 1
+
+        assert (await repo.get_webhook(1))["name"] == "audit"
+        assert await repo.get_webhook(999) is None
+        assert (await repo.get_webhook_by_name("audit"))["id"] == 1
+        assert await repo.get_webhook_by_name("missing") is None
+        assert [row["id"] for row in await repo.list_webhooks()] == [1, 2]
+
+        updated = await repo.update_webhook(
+            1,
+            enabled="off",
+            gate="true",
+            events="[]",
+            headers=None,
+            payload=None,
+            method="PUT",
+            gate_failure="continue",
+            secret="s3cr3t",
+        )
+        assert updated is not None
+        assert updated["enabled"] == 0
+        assert updated["gate"] == 1
+        assert updated["events"] == "[]"
+        assert updated["headers"] == "{}"
+        assert updated["payload"] is None
+        assert updated["method"] == "PUT"
+        assert updated["gate_failure"] == "continue"
+        assert updated["secret"] == "s3cr3t"
+        assert updated["updated_at"] >= created["updated_at"]
+
+        assert [row["id"] for row in await repo.list_webhooks(enabled_only=True)] == [2]
+        assert await repo.update_webhook(999, name="missing") is None
+
+        assert await repo.delete_webhook(1) is True
+        assert await repo.delete_webhook(1) is False
+        assert await repo.get_webhook(1) is None
+        assert [row["id"] for row in await repo.list_webhooks()] == [2]
+
+        with pytest.raises(ValueError, match="webhook name is required"):
+            await repo.create_webhook(url="https://hooks.test/no-name")
+        with pytest.raises(ValueError, match="unknown webhook fields"):
+            await repo.create_webhook(name="bad", nope=1)
+        with pytest.raises(ValueError, match="unknown webhook fields"):
+            await repo.update_webhook(2, nope=1)
+    finally:
+        await repo.close()
+
+
+async def test_webhook_bool_string_coercion_branches(settings) -> None:
+    repo = Repository(settings.state_path)
+    await repo.initialize()
+    try:
+        for raw, expected in (
+            ("true", 1),
+            ("1", 1),
+            ("on", 1),
+            ("false", 0),
+            ("0", 0),
+            ("no", 0),
+            ("", 0),
+        ):
+            assert repo._webhook_bool_int(raw) == expected
+        assert repo._webhook_bool_int(None) == 0
+        assert repo._webhook_bool_int(3) == 1
+    finally:
+        await repo.close()

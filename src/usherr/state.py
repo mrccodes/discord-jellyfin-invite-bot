@@ -156,7 +156,43 @@ _MIGRATION_1: tuple[str, ...] = (
     ("CREATE INDEX idx_webhook_outbox_status_next ON webhook_outbox(status, next_attempt_at)"),
 )
 
-MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = ((1, _MIGRATION_1),)
+_MIGRATION_2: tuple[str, ...] = (
+    """
+    CREATE TABLE settings (
+        key TEXT PRIMARY KEY,
+        value TEXT,
+        encrypted INTEGER NOT NULL DEFAULT 0,
+        source TEXT NOT NULL DEFAULT 'ui',
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE webhooks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        url TEXT NOT NULL,
+        method TEXT NOT NULL DEFAULT 'POST',
+        events TEXT NOT NULL,
+        headers TEXT NOT NULL DEFAULT '{}',
+        secret TEXT,
+        timeout_seconds INTEGER NOT NULL DEFAULT 20,
+        retries INTEGER NOT NULL DEFAULT 5,
+        gate INTEGER NOT NULL DEFAULT 0,
+        gate_failure TEXT NOT NULL DEFAULT 'block',
+        payload TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    "ALTER TABLE users ADD COLUMN role_swapped INTEGER",
+    "CREATE INDEX idx_webhooks_enabled ON webhooks(enabled)",
+)
+
+MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
+    (1, _MIGRATION_1),
+    (2, _MIGRATION_2),
+)
 
 _USER_COLUMNS: tuple[str, ...] = (
     "discord_user_id",
@@ -173,6 +209,7 @@ _USER_COLUMNS: tuple[str, ...] = (
     "error_count",
     "admin_notified",
     "channel_hidden",
+    "role_swapped",
     "kicked_at",
     "kicked_by",
     "kick_reason",
@@ -218,6 +255,23 @@ _GUESTPASS_UPDATABLE = frozenset(
     }
 )
 
+_WEBHOOK_UPDATABLE = frozenset(
+    {
+        "name",
+        "enabled",
+        "url",
+        "method",
+        "events",
+        "headers",
+        "secret",
+        "timeout_seconds",
+        "retries",
+        "gate",
+        "gate_failure",
+        "payload",
+    }
+)
+
 
 def _as_bool_int(value: Any) -> int:
     return int(bool(value))
@@ -233,6 +287,7 @@ class Repository:
         self._conn: aiosqlite.Connection | None = None
         self._tx_lock = asyncio.Lock()
         self._tx_owner: object | None = None
+        self._webhook_snapshot: list[dict[str, Any]] | None = None
 
     # ---- connection / lifecycle ----
 
@@ -514,6 +569,9 @@ class Repository:
         if "channel_hidden" in provided:
             value = provided["channel_hidden"]
             provided["channel_hidden"] = None if value is None else _as_bool_int(value)
+        if "role_swapped" in provided:
+            value = provided["role_swapped"]
+            provided["role_swapped"] = None if value is None else _as_bool_int(value)
         if "error_count" in provided:
             provided["error_count"] = int(provided["error_count"] or 0)
         for key in ("jellyfin_user_id", "seerr_user_id"):
@@ -1073,6 +1131,214 @@ class Repository:
     async def get_event(self, event_id: str) -> dict[str, Any] | None:
         async with self.read() as conn:
             return await self._fetchone(conn, "SELECT * FROM events WHERE id = ?", (event_id,))
+
+    # ---- settings (v2) ----
+
+    async def get_setting(self, key: str) -> dict[str, Any] | None:
+        async with self.read() as conn:
+            return await self._fetchone(conn, "SELECT * FROM settings WHERE key = ?", (str(key),))
+
+    async def list_settings(self) -> list[dict[str, Any]]:
+        async with self.read() as conn:
+            return await self._fetchall(conn, "SELECT * FROM settings ORDER BY key")
+
+    async def get_settings_map(self) -> dict[str, dict[str, Any]]:
+        rows = await self.list_settings()
+        return {str(row["key"]): row for row in rows}
+
+    async def set_setting(
+        self,
+        key: str,
+        value: Any,
+        *,
+        encrypted: int = 0,
+        source: str = "ui",
+    ) -> dict[str, Any]:
+        now = _now_iso()
+        async with self.transaction() as conn:
+            await conn.execute(
+                "INSERT INTO settings (key, value, encrypted, source, updated_at) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+                "encrypted = excluded.encrypted, source = excluded.source, "
+                "updated_at = excluded.updated_at",
+                (str(key), value, _as_bool_int(encrypted), str(source), now),
+            )
+            result = await self._fetchone(conn, "SELECT * FROM settings WHERE key = ?", (str(key),))
+            assert result is not None
+            return result
+
+    async def set_settings_bulk(self, entries: Sequence[dict[str, Any]]) -> None:
+        if not entries:
+            return
+        now = _now_iso()
+        async with self.transaction() as conn:
+            for entry in entries:
+                key = str(entry["key"])
+                await conn.execute(
+                    "INSERT INTO settings (key, value, encrypted, source, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+                    "encrypted = excluded.encrypted, source = excluded.source, "
+                    "updated_at = excluded.updated_at",
+                    (
+                        key,
+                        entry.get("value"),
+                        _as_bool_int(entry.get("encrypted", 0)),
+                        str(entry.get("source", "ui")),
+                        now,
+                    ),
+                )
+
+    async def delete_setting(self, key: str) -> bool:
+        async with self.transaction() as conn:
+            cursor = await conn.execute("DELETE FROM settings WHERE key = ?", (str(key),))
+            deleted = cursor.rowcount > 0
+            await cursor.close()
+            return deleted
+
+    # ---- webhooks (v2) ----
+
+    async def list_webhooks(self, enabled_only: bool = False) -> list[dict[str, Any]]:
+        async with self.read() as conn:
+            if enabled_only:
+                return await self._fetchall(
+                    conn, "SELECT * FROM webhooks WHERE enabled = 1 ORDER BY id"
+                )
+            rows = await self._fetchall(conn, "SELECT * FROM webhooks ORDER BY id")
+        self._webhook_snapshot = [dict(row) for row in rows]
+        return rows
+
+    async def get_webhook(self, webhook_id: int) -> dict[str, Any] | None:
+        async with self.read() as conn:
+            return await self._fetchone(
+                conn, "SELECT * FROM webhooks WHERE id = ?", (int(webhook_id),)
+            )
+
+    async def get_webhook_by_name(self, name: str) -> dict[str, Any] | None:
+        async with self.read() as conn:
+            return await self._fetchone(conn, "SELECT * FROM webhooks WHERE name = ?", (str(name),))
+
+    @staticmethod
+    def _webhook_bool_int(value: Any) -> int:
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            if lowered in ("1", "true", "yes", "on"):
+                return 1
+            if lowered in ("0", "false", "no", "off", ""):
+                return 0
+        return int(bool(value))
+
+    @staticmethod
+    def _webhook_json_text(value: Any, default_text: str) -> str:
+        if value is None:
+            return default_text
+        if isinstance(value, str):
+            return value
+        return json.dumps(value)
+
+    @classmethod
+    def _prepare_webhook_fields(cls, fields: dict[str, Any]) -> dict[str, Any]:
+        unknown = set(fields) - _WEBHOOK_UPDATABLE
+        if unknown:
+            raise ValueError(f"unknown webhook fields: {sorted(unknown)}")
+        prepared = dict(fields)
+        if "enabled" in prepared:
+            prepared["enabled"] = cls._webhook_bool_int(prepared["enabled"])
+        if "gate" in prepared:
+            prepared["gate"] = cls._webhook_bool_int(prepared["gate"])
+        if "events" in prepared:
+            prepared["events"] = cls._webhook_json_text(prepared["events"], "[]")
+        if "headers" in prepared:
+            prepared["headers"] = cls._webhook_json_text(prepared["headers"], "{}")
+        if "payload" in prepared:
+            payload = prepared["payload"]
+            prepared["payload"] = (
+                payload if payload is None or isinstance(payload, str) else json.dumps(payload)
+            )
+        if "timeout_seconds" in prepared:
+            prepared["timeout_seconds"] = int(prepared["timeout_seconds"])
+        if "retries" in prepared:
+            prepared["retries"] = int(prepared["retries"])
+        if "method" in prepared and prepared["method"] is not None:
+            prepared["method"] = str(prepared["method"])
+        if "gate_failure" in prepared and prepared["gate_failure"] is not None:
+            prepared["gate_failure"] = str(prepared["gate_failure"])
+        return prepared
+
+    async def create_webhook(self, **fields: Any) -> dict[str, Any]:
+        prepared = self._prepare_webhook_fields(fields)
+        name = prepared.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("webhook name is required")
+        now = _now_iso()
+        row: dict[str, Any] = {
+            "name": name,
+            "enabled": 1,
+            "url": "",
+            "method": "POST",
+            "events": "[]",
+            "headers": "{}",
+            "secret": None,
+            "timeout_seconds": 20,
+            "retries": 5,
+            "gate": 0,
+            "gate_failure": "block",
+            "payload": None,
+            "created_at": now,
+            "updated_at": now,
+        }
+        row.update(prepared)
+        cols = list(row)
+        placeholders = ",".join("?" for _ in cols)
+        async with self.transaction() as conn:
+            cursor = await conn.execute(
+                f"INSERT INTO webhooks ({','.join(cols)}) VALUES ({placeholders})",
+                [row[col] for col in cols],
+            )
+            new_id = cursor.lastrowid
+            await cursor.close()
+            inserted = await self._fetchone(conn, "SELECT * FROM webhooks WHERE id = ?", (new_id,))
+            assert inserted is not None
+        if self._webhook_snapshot is not None:
+            self._webhook_snapshot.append(dict(inserted))
+        return inserted
+
+    async def update_webhook(self, webhook_id: int, **fields: Any) -> dict[str, Any] | None:
+        prepared = self._prepare_webhook_fields(fields)
+        async with self.transaction() as conn:
+            existing = await self._fetchone(
+                conn, "SELECT id FROM webhooks WHERE id = ?", (int(webhook_id),)
+            )
+            if existing is None:
+                return None
+            prepared["updated_at"] = _now_iso()
+            assignments = ", ".join(f"{col} = ?" for col in prepared)
+            await conn.execute(
+                f"UPDATE webhooks SET {assignments} WHERE id = ?",
+                [*prepared.values(), int(webhook_id)],
+            )
+            updated = await self._fetchone(
+                conn, "SELECT * FROM webhooks WHERE id = ?", (int(webhook_id),)
+            )
+            assert updated is not None
+        if self._webhook_snapshot is not None:
+            self._webhook_snapshot = [
+                dict(updated) if int(row.get("id") or 0) == int(webhook_id) else row
+                for row in self._webhook_snapshot
+            ]
+        return updated
+
+    async def delete_webhook(self, webhook_id: int) -> bool:
+        async with self.transaction() as conn:
+            cursor = await conn.execute("DELETE FROM webhooks WHERE id = ?", (int(webhook_id),))
+            deleted = cursor.rowcount > 0
+            await cursor.close()
+        if deleted and self._webhook_snapshot is not None:
+            self._webhook_snapshot = [
+                row for row in self._webhook_snapshot if int(row.get("id") or 0) != int(webhook_id)
+            ]
+        return deleted
 
     # ---- webhook outbox ----
 

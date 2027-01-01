@@ -51,11 +51,13 @@ class FakeNotifier:
         self.dms: list[dict[str, Any]] = []
         self.admin_messages: list[str] = []
         self.hidden: list[str] = []
+        self.swapped: list[str] = []
         self.roles_granted: list[str] = []
         self.kicked: list[str] = []
         self.kick_reasons: list[str] = []
         self.dm_result = True
         self.hide_result = True
+        self.swap_result = True
         self.grant_result = True
         self.kick_result = True
         self.dm_fail_ids: set[str] = set()
@@ -77,6 +79,13 @@ class FakeNotifier:
         if not self.hide_result:
             return False
         self.hidden.append(uid)
+        return True
+
+    async def swap_onboarding_roles(self, discord_id: str) -> bool:
+        uid = str(discord_id)
+        if not self.swap_result:
+            return False
+        self.swapped.append(uid)
         return True
 
     async def grant_default_role(self, discord_id: str) -> bool:
@@ -174,8 +183,6 @@ def valid_env(tmp_path: Path) -> dict[str, str]:
         "USER_DEFAULT_DISCORD_ROLE_ID": "333333333333333333",
         "ALLOWED_ROLE_IDS": "444, 555",
         "ADMIN_CHANNEL_ID": "666666666666666666",
-        "SELF_SERVE": "true",
-        "WATCH_ROLE_IDS": "777,888",
         "WIZARR_URL": "http://wizarr.local:5690/",
         "WIZARR_PUBLIC_URL": "https://join.example.test/",
         "WIZARR_API_KEY": "wizarr-api-key",
@@ -195,9 +202,6 @@ def valid_env(tmp_path: Path) -> dict[str, str]:
         "POLL_INTERVAL": "45",
         "DATA_DIR": str(tmp_path / "data"),
         "LOG_LEVEL": "debug",
-        "MAX_DURATION_DAYS": "30",
-        "GUESTPASS_EXPIRY_ACTION": "delete",
-        "KICK_DELETE_SEERR": "false",
     }
 
 
