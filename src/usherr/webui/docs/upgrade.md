@@ -27,6 +27,12 @@ lifecycle commands and webhooks, and replaces per-member channel hiding with rol
    `ghcr.io/mrccodes/discord-invite-bot` to `ghcr.io/mrccodes/usherr`, update `image:`
    in your stack. Renaming the GitHub repository and publishing the new GHCR package
    path are **manual** maintainer/operator actions.
+6. On **TrueNAS SCALE 25.10 (Goldeye)**, keep the same ZFS dataset (and the same
+   `DATA_PATH`) across the upgrade and stop the container before snapshotting or
+   upgrading so `usherr.db` is in a consistent SQLite WAL state. 25.10's automatic
+   apps pool migration moves `ix-apps` (internal Docker storage), not your separate
+   data dataset; re-check the host path after a pool migration. ZFS snapshots are
+   secret-bearing — back up `USHURR_ENCRYPTION_KEY` separately from the dataset.
 
 ## What happens on first start
 

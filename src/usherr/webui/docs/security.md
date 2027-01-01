@@ -84,10 +84,20 @@ sudo chown 568:568 /srv/usherr/data
 sudo chmod 700 /srv/usherr/data
 ```
 
-The container runs as UID/GID 568 by default (`user: "568:568"` in `compose.yaml`);
-if you change `user:`, make the directory owned by that UID/GID instead. Treat
-backups of `/data` as sensitive, and keep `/data` on a local disk (SQLite WAL mode is
-unreliable on some network filesystems). Run a single usherr instance per database.
+The container runs as UID/GID 568 by default (`user: "568:568"` in `compose.yaml`,
+which is TrueNAS SCALE's `apps` user/group); if you change `user:`, make the directory
+owned by that UID/GID instead. Treat backups of `/data` as sensitive, and keep `/data`
+on a local disk (SQLite WAL mode is unreliable on some network filesystems). Run a
+single usherr instance per database.
+
+On TrueNAS SCALE 25.10 (Goldeye), **ZFS snapshots and replication of your separate
+usherr dataset capture `usherr.db`, so snapshots are secret-bearing** — they include
+Discord IDs and webhook header templates, and plaintext secrets when no encryption key
+is configured. Create snapshots with **Data Protection → Periodic Snapshot Tasks**;
+the hidden `ix-apps` dataset is internal Docker storage, not your data. Stop the
+container briefly before taking a snapshot for a guaranteed consistent SQLite WAL
+state, and restrict access to replicated snapshots. Back up `USHURR_ENCRYPTION_KEY`
+**separately** from the dataset: without it, encrypted secrets cannot be decrypted.
 
 See [Upgrading from the original bot (`main`)](/docs/upgrade) for how legacy
 `state.json` records and environment variables are handled.

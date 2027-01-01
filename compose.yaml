@@ -3,7 +3,7 @@ services:
     image: ghcr.io/mrccodes/usherr:latest
     container_name: usherr
     restart: unless-stopped
-    user: "568:568"
+    user: "568:568"  # TrueNAS SCALE's built-in `apps` user/group is 568:568
     ports:
       - "${WEB_UI_PORT:-8701}:${WEB_UI_PORT:-8701}"
     env_file: .env

@@ -47,6 +47,11 @@ Notes:
   run `docker login ghcr.io` on the host with a `read:packages` token before pulling.
 - Keep `/data` on a local disk/dataset. SQLite WAL mode is unreliable on some network
   filesystems, and only one usherr instance should run at a time.
+- On TrueNAS SCALE 25.10 (Goldeye), set `DATA_PATH` to an **absolute host path** such
+  as `/mnt/tank/apps/usherr/data`. Dockge's working directory is the stack folder, so
+  a relative `./data` can end up in the wrong place; TrueNAS **Install via YAML** does
+  not accept `env_file:` and the **Custom App** wizard takes individual environment
+  variables and a host-path → `/data` mount instead (see below).
 
 ## 1. Prepare the data directory
 
@@ -61,6 +66,65 @@ sudo chown 568:568 /srv/usherr/data
 Then set `DATA_PATH=/srv/usherr/data` in `.env` (or leave the default `./data`, which
 resolves relative to the stack directory). The directory must already exist and be
 writable before the stack starts.
+
+### TrueNAS SCALE 25.10 (Goldeye)
+
+TrueNAS SCALE 25.10 (**Goldeye**) runs Docker stacks on ZFS and redesigned the
+**Datasets** and **Storage Dashboard** screens.
+
+1. **Create the dataset.** In **Storage → Datasets → Add Dataset**, create
+   `tank/apps/usherr/data` and choose the **Apps** dataset preset (recommended). The
+   **Apps** preset creates an NFSv4 ACL (Passthrough) with an ACE granting **modify
+   control to group 568 (Apps)**; **Generic** creates POSIX Unix permissions (755).
+   TrueNAS recommends separate datasets for application data; the hidden `ix-apps`
+   dataset is internal Docker storage — do not modify or share it. Keep `/data` on
+   local ZFS, not an SMB/NFS share — SQLite WAL mode is unreliable on network
+   filesystems.
+2. **Set ownership.** TrueNAS SCALE's built-in `apps` user/group is **UID/GID 568**,
+   which matches `user: "568:568"` in `compose.yaml`. Select the dataset →
+   **Permissions** widget → **Edit** (opens the ACL Editor for NFSv4 or the Unix
+   Permissions Editor for POSIX). Set Owner and Owner Group to `apps` (568) with
+   **Apply Owner** / **Apply Group** (apply recursively). On an **Apps** preset
+   dataset, group 568 already has a Modify ACE.
+3. **Install via YAML (recommended).** In **Apps → Discover**, open the three-dot
+   menu next to **Custom App** → **Install via YAML**. Enter a name that is lowercase
+   alphanumeric and starts with a letter (hyphens allowed inside), then paste Compose
+   YAML starting with `services:` or `name:`. Use the ready-to-paste snippet in the
+   repository `README.md`: `user: "568:568"`, `ports: ["8701:8701"]`, `environment:`
+   with `WEB_UI_PORT: "8701"`, `DATA_DIR: /data` and optionally
+   `USHURR_ENCRYPTION_KEY`, and `volumes: ["/mnt/tank/apps/usherr/data:/data"]`.
+   `env_file:` cannot be used — put bootstrap variables inline under `environment:`.
+   TrueNAS validates basic YAML syntax but **not** host paths or ports; a wrong
+   `/mnt/...` path silently creates an empty folder.
+4. **Shell alternative.** From **System Settings → Shell** (or SSH):
+
+   ```bash
+   DATASET=/mnt/tank/apps/usherr/data
+   mkdir -p "$DATASET"
+   chown -R 568:568 "$DATASET"
+   chmod 700 "$DATASET"
+   getfacl "$DATASET"
+   ```
+
+   On an **Apps (NFSv4)** dataset, inherited ACL entries can override `chown`/`chmod`,
+   so prefer the Permissions UI ACL Editor or strip ACLs in the UI before running
+   `chown`. `setfacl -b` is for POSIX/Generic datasets only, not NFSv4. The directory
+   must exist and be writable before starting the stack.
+5. **Custom App wizard.** **Apps → Discover → Custom App**: use image
+   `ghcr.io/mrccodes/usherr:latest`, Run As user `568` / group `568`, **Storage
+   Configuration** → **Host Path** `/mnt/tank/apps/usherr/data` mounted to `/data`
+   with **Enable ACL** adding ACE entries for UID/GID 568 (TrueNAS notes that mounting
+   a host path does not automatically set permissions), port `8701`, and individual
+   environment variables `WEB_UI_PORT=8701`, `DATA_DIR=/data` and optionally
+   `USHURR_ENCRYPTION_KEY`.
+6. **Dockge.** Still works if installed: paste `compose.yaml` and `.env` and set
+   `DATA_PATH=/mnt/tank/apps/usherr/data` (an **absolute host path**). Dockge's
+   working directory is the stack folder, so relative `./data` can end up in the
+   wrong place.
+
+The TrueNAS GUI uses ports 80/443, so `8701` is normally free; some media stacks use
+`8701` as an alternative qBittorrent Web UI port. If it is taken, set `WEB_UI_PORT`
+(and both sides of `ports:` in Install via YAML).
 
 ## 2. Create `.env`
 

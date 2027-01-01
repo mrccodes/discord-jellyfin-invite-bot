@@ -215,6 +215,62 @@ sure the directory exists before `docker compose up -d`. Keep `/data` on a local
 (WAL mode is unreliable on some network filesystems) and don't mount the same data
 directory into two running usherr containers.
 
+### TrueNAS: `unable to open database file` / permission denied
+
+**Symptom:** on TrueNAS SCALE 25.10 (Goldeye) the container logs
+`unable to open database file` or `permission denied` for `/data` even after `chown`.
+
+**Cause:** inherited ACL entries on TrueNAS ZFS datasets can silently override a plain
+`chown`/`chmod` — on an **Apps** preset dataset (NFSv4 ACL, Passthrough) especially.
+
+**Fix:** TrueNAS SCALE's built-in `apps` user/group is UID/GID `568` (matching
+`user: "568:568"` in `compose.yaml`). Select the dataset → **Permissions** widget →
+**Edit** (the ACL Editor for NFSv4, the Unix Permissions Editor for POSIX), set Owner
+and Owner Group to `apps` (568) with **Apply Owner** / **Apply Group** and apply
+recursively. On an **Apps** preset dataset, group 568 already has a Modify ACE. Or
+from **System Settings → Shell** (or SSH):
+
+```bash
+DATASET=/mnt/tank/apps/usherr/data
+mkdir -p "$DATASET"
+chown -R 568:568 "$DATASET"
+chmod 700 "$DATASET"
+getfacl "$DATASET"
+```
+
+On an **Apps (NFSv4)** dataset, inherited ACL entries can override `chown`/`chmod`,
+so prefer the Permissions UI ACL Editor or strip ACLs in the UI before running
+`chown`. `setfacl -b` is for POSIX/Generic datasets only, not NFSv4. Inspect existing
+ACLs with `getfacl "$DATASET"`. The directory must exist and be writable before
+starting the stack. If you deployed with the **Custom App** wizard, add UID/GID 568
+ACE entries under **Storage Configuration** → **Enable ACL**; mounting a host path
+does not automatically set permissions.
+
+### TrueNAS: Install via YAML creates an empty data folder / wrong host path
+
+**Symptom:** after installing with **Apps → Discover → three-dot menu next to Custom
+App → Install via YAML**, usherr starts with an empty `/data` directory or fresh
+configuration.
+
+**Cause:** TrueNAS 25.10 validates basic YAML syntax for Install via YAML but **not**
+host paths or ports; a wrong `/mnt/...` volume path silently creates an empty folder.
+
+**Fix:** check that the `volumes:` host path (for example
+`/mnt/tank/apps/usherr/data:/data`) matches the dataset you created, and correct the
+volume path in the app. `env_file:` cannot be used with Install via YAML — put
+`WEB_UI_PORT`, `DATA_DIR` and optional `USHURR_ENCRYPTION_KEY` inline under
+`environment:`.
+
+### TrueNAS: `/data` on an SMB/NFS share
+
+**Symptom:** SQLite reports `disk I/O error`, `database is locked` or WAL-related
+failures, especially under concurrent requests or snapshots.
+
+**Cause:** SQLite WAL mode is unreliable on some network filesystems.
+
+**Fix:** keep `/data` on a local ZFS dataset (for example `tank/apps/usherr/data`),
+not an SMB or NFS share. Run only one usherr instance per database.
+
 ### Deleting `usherr.db`
 
 Deleting `usherr.db` forgets existing invite/mapping tracking, blocklist,
@@ -238,6 +294,21 @@ Seerr and Questorr are unaffected. To re-import a legacy file, delete
   `http://<host>:<WEB_UI_PORT>` and does not strip the session cookie or CSRF
   headers.
 - The UI has no built-in TLS; use a trusted network or your own HTTPS reverse proxy.
+
+### TrueNAS: port 8701 already in use
+
+**Symptom:** the stack fails to start or the UI is unreachable because port `8701` is
+already bound on TrueNAS SCALE 25.10 (Goldeye).
+
+**Fix:** set a free port in `.env`, for example `WEB_UI_PORT=8702`. The TrueNAS GUI
+uses ports 80/443, so `8701` is normally free, but some media stacks use `8701` as an
+alternative qBittorrent Web UI port. Both the published host port and the container's
+listen port follow `WEB_UI_PORT`, so one change keeps them in sync; recreate the
+stack after editing `.env`. If you deployed through **Install via YAML**, change
+`WEB_UI_PORT` and both sides of `ports:` (for example `"8702:8702"` with
+`WEB_UI_PORT: "8702"`). If you deployed through TrueNAS Apps → **Custom App**,
+update both the `WEB_UI_PORT` environment variable and the host port mapping (`8701`
+→ container `8701` by default).
 
 ### Setup wizard seems stuck / connection tests
 
