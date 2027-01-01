@@ -248,10 +248,12 @@ sudo chown -R 568:568 /srv/usherr/data
 sudo chmod 700 /srv/usherr/data
 ```
 
-If you changed `user:` in compose, chown the directory to that UID/GID instead. Make
-sure the directory exists before `docker compose up -d`. Keep `/data` on a local disk
-(WAL mode is unreliable on some network filesystems) and don't mount the same data
-directory into two running usherr containers.
+If you changed `user:` in compose, chown the directory to that UID/GID instead. On
+TrueNAS SCALE 25.10 (Goldeye), use a dedicated dataset (for example
+`/mnt/<pool>/usherr/data`); see the TrueNAS fixes
+below. Make sure the directory exists before `docker compose up -d`. Keep `/data` on
+a local disk (WAL mode is unreliable on some network filesystems) and don't mount the
+same data directory into two running usherr containers.
 
 ### TrueNAS: `unable to open database file` / permission denied
 
@@ -260,29 +262,33 @@ directory into two running usherr containers.
 
 **Cause:** inherited ACL entries on TrueNAS ZFS datasets can silently override a plain
 `chown`/`chmod` — on an **Apps** preset dataset (NFSv4 ACL, Passthrough) especially.
+Also, `chown` on only `/data` leaves the parent `/usherr` dataset root-owned, which
+can block UID/GID 568 from traversing or recreating files there.
 
 **Fix:** TrueNAS SCALE's built-in `apps` user/group is UID/GID `568` (matching
-`user: "568:568"` in `compose.yaml`). Select the dataset → **Permissions** widget →
-**Edit** (the ACL Editor for NFSv4, the Unix Permissions Editor for POSIX), set Owner
-and Owner Group to `apps` (568) with **Apply Owner** / **Apply Group** and apply
-recursively. On an **Apps** preset dataset, group 568 already has a Modify ACE. Or
-from **System Settings → Shell** (or SSH):
+`user: "568:568"` in `compose.yaml`). Create a dedicated `/usherr` dataset on a local
+pool (Apps preset recommended), select it → **Permissions** widget → **Edit** (ACL
+Editor for NFSv4, Unix Permissions Editor for POSIX), set Owner and Owner Group to
+`apps` (568) with **Apply Owner** / **Apply Group** recursively. On an **Apps** preset
+dataset, group 568 already has a Modify ACE. Then from **System Settings → Shell** (or
+SSH), create `data` **first** and `chown -R` on the `/usherr` dataset root **afterwards**
+so the new `data` directory is covered too:
 
 ```bash
-DATASET=/mnt/tank/apps/usherr/data
-mkdir -p "$DATASET"
-chown -R 568:568 "$DATASET"
-chmod 700 "$DATASET"
-getfacl "$DATASET"
+ROOT=/mnt/<pool>/usherr
+mkdir -p "$ROOT/data"
+chown -R 568:568 "$ROOT"
+chmod 700 "$ROOT"
+getfacl "$ROOT"
 ```
 
-On an **Apps (NFSv4)** dataset, inherited ACL entries can override `chown`/`chmod`,
-so prefer the Permissions UI ACL Editor or strip ACLs in the UI before running
-`chown`. `setfacl -b` is for POSIX/Generic datasets only, not NFSv4. Inspect existing
-ACLs with `getfacl "$DATASET"`. The directory must exist and be writable before
-starting the stack. If you deployed with the **Custom App** wizard, add UID/GID 568
-ACE entries under **Storage Configuration** → **Enable ACL**; mounting a host path
-does not automatically set permissions.
+Keep the same dedicated dataset across upgrades and snapshots. On an **Apps (NFSv4)**
+dataset, inherited ACL entries can override `chown`/`chmod`, so prefer the Permissions
+UI ACL Editor or strip ACLs in the UI before running `chown`. `setfacl -b` is for
+POSIX/Generic datasets only, not NFSv4. Inspect existing ACLs with `getfacl "$ROOT"`.
+If you deployed with the **Custom App** wizard, add UID/GID 568 ACE entries under
+**Storage Configuration** → **Enable ACL**; mounting a host path does not automatically
+set permissions.
 
 ### TrueNAS: Install via YAML creates an empty data folder / wrong host path
 
@@ -294,8 +300,9 @@ configuration.
 host paths or ports; a wrong `/mnt/...` volume path silently creates an empty folder.
 
 **Fix:** check that the `volumes:` host path (for example
-`/mnt/tank/apps/usherr/data:/data`) matches the dataset you created, and correct the
-volume path in the app. `env_file:` cannot be used with Install via YAML — put
+`/mnt/<pool>/usherr/data:/data`) matches the `data` directory inside your dedicated
+`/usherr` dataset (owned by 568), and correct the volume path in the app. `env_file:`
+cannot be used with Install via YAML — put
 `WEB_UI_PORT`, `DATA_DIR` and optional `USHERR_ENCRYPTION_KEY` inline under
 `environment:`.
 
@@ -306,8 +313,8 @@ failures, especially under concurrent requests or snapshots.
 
 **Cause:** SQLite WAL mode is unreliable on some network filesystems.
 
-**Fix:** keep `/data` on a local ZFS dataset (for example `tank/apps/usherr/data`),
-not an SMB or NFS share. Run only one usherr instance per database.
+**Fix:** keep `/data` on a local ZFS dataset (for example `<pool>/usherr/data`), not an SMB or NFS share. Run only one usherr instance per
+database.
 
 ### Deleting `usherr.db`
 

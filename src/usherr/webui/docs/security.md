@@ -68,7 +68,8 @@ idempotent (already-encrypted values are left alone), so it is safe to run again
 `/data` (the container path; `DATA_DIR` defaults to `/data`) is secret-bearing:
 
 - `usherr.db` (plus SQLite WAL/SHM files) contains Discord IDs and account
-  identifiers, and the `webhook_outbox` table stores webhook URLs and headers as
+  identifiers, Web UI user accounts (including password hashes and session ids in
+  `webui_users` / `webui_sessions`), and the `webhook_outbox` table stores webhook URLs and headers as
   **unexpanded templates** (sensitive header values sealed when encryption is enabled,
   plaintext only when no encryption key is configured), plus rendered payload bodies.
   `${ENV_VAR}` references are expanded only in memory at send time, never written to
@@ -102,15 +103,27 @@ state, and restrict access to replicated snapshots. Back up `USHERR_ENCRYPTION_K
 See [Upgrading from the original bot (`main`)](/docs/upgrade) for how legacy
 `state.json` records and environment variables are handled.
 
-## Web UI session, CSRF and passcode
+## Web UI authentication, sessions and CSRF
 
-- **Session cookie:** signed, `HttpOnly` cookie with a **30-day sliding expiry** and
-  **no idle timeout**; it is refreshed on every request. You are not logged out
-  mid-setup.
+- **Accounts, not a passcode:** the Web UI has no default credentials and no
+  passcode backdoor. On a fresh database the first visit shows **Create admin
+  account** (username plus password of at least 12 characters); submitting creates
+  the administrator and signs you in. See
+  [Authentication & users](/docs/authentication).
+- **Password storage:** passwords are hashed with PBKDF2-HMAC-SHA256 (200,000
+  iterations, 16-byte random salt). Hashes are never returned by the API or logged.
+- **Sessions:** server-side session rows in `usherr.db` referenced by an `HttpOnly`,
+  `SameSite=Lax` cookie with a **30-day sliding expiry** and **no idle timeout**,
+  refreshed on every request. Cookies are marked `Secure` for HTTPS or
+  `X-Forwarded-Proto: https`. **Sign out** revokes the session immediately. Disabling
+  or deleting a user, or changing a password, revokes that user's sessions.
 - **CSRF:** a CSRF token bound to the session is required for mutating requests.
-- **Optional UI passcode:** can be enabled later under **Security**; it is never
-  forced during first setup. Use a unique passcode and store it in your password
-  manager.
+- **Permissions:** administrators have all permissions; restricted users get exactly
+  the checkboxes or **Read-only** / **Operator** / **Custom** preset chosen on
+  [Users](/users). The last active administrator cannot be disabled or deleted.
+  Permission checks are enforced by the API.
+- **Login throttling:** 10 failed login/bootstrap attempts per IP within 60 seconds
+  return `429`.
 - **TLS is not built in:** the UI is intended for a trusted LAN or to sit behind
   your own HTTPS reverse proxy. Do not expose port 8701 directly to the internet
   without TLS in front of it.
