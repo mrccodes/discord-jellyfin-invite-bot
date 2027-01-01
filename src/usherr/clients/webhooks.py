@@ -10,17 +10,15 @@ import json
 import logging
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 import aiohttp
-import yaml
 
-from ..config import ConfigError
 from ..models import RelayContent, RelayFile
+from ..secrets import SecretStore
 
 log = logging.getLogger("usherr.clients.webhooks")
 
@@ -45,21 +43,6 @@ EVENT_TYPES: frozenset[str] = frozenset(
 
 _ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH"})
 _ALLOWED_GATE_FAILURES = frozenset({"block", "continue"})
-_HOOK_KEYS = frozenset(
-    {
-        "name",
-        "url",
-        "events",
-        "method",
-        "headers",
-        "secret",
-        "timeout_seconds",
-        "retries",
-        "gate",
-        "gate_failure",
-        "payload",
-    }
-)
 _HOOK_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _PLACEHOLDER_RE = re.compile(r"\$\{([^{}]*)\}")
@@ -71,8 +54,51 @@ MAX_RESPONSE_TEXT = 12 * 1024 * 1024
 _MAX_ERROR_LENGTH = 200
 
 
-class WebhookConfigError(ConfigError):
-    """Invalid webhook configuration (subclass of ConfigError for CLI reporting)."""
+_HEADER_ENCRYPTED_KEY = "__encrypted__"
+_ENV_REF_FULL_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
+_SENSITIVE_HEADER_MARKERS = (
+    "authorization",
+    "cookie",
+    "token",
+    "secret",
+    "api-key",
+    "apikey",
+    "password",
+    "key",
+)
+
+
+def is_sensitive_header(name: str) -> bool:
+    """Return True when a header name looks like it carries a credential."""
+    lowered = str(name).lower()
+    return any(marker in lowered for marker in _SENSITIVE_HEADER_MARKERS)
+
+
+def _has_malformed_env_ref(text: str) -> bool:
+    pos = 0
+    while True:
+        start = text.find("${", pos)
+        if start == -1:
+            return False
+        match = _ENV_VAR_RE.match(text, start)
+        if match is None:
+            return True
+        pos = match.end()
+
+
+def _validate_url_template(url: str) -> str | None:
+    if _has_malformed_env_ref(url):
+        return "url contains malformed ${ENV_VAR} reference"
+    if _ENV_REF_FULL_RE.match(url):
+        return None
+    probe = _ENV_VAR_RE.sub("placeholder", url)
+    parsed = urlparse(probe)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        leading = _ENV_VAR_RE.match(url)
+        if leading and url[leading.end() :].startswith("/"):
+            return None
+        return "url must be an http(s) URL"
+    return None
 
 
 @dataclass(frozen=True)
@@ -123,189 +149,285 @@ def _has_malformed_template(value: Any) -> bool:
     return False
 
 
-def _expand_env(
-    value: str,
-    env: Mapping[str, str],
-    label: str,
-    field_name: str,
-    errors: list[str],
-) -> str:
+def expand_env_vars(text: str, env: Mapping[str, str] | None = None) -> str:
+    """Expand ``${ENV_VAR}`` references in ``text`` using ``env`` (default os.environ)."""
+    env_map: Mapping[str, str] = os.environ if env is None else env
+    missing: list[str] = []
+
     def replace(match: re.Match[str]) -> str:
         var_name = match.group(1)
-        if var_name not in env:
-            message = f"{label}: unknown env var {var_name} in {field_name}"
-            if message not in errors:
-                errors.append(message)
+        if var_name not in env_map:
+            if var_name not in missing:
+                missing.append(var_name)
             return ""
-        env_value = env[var_name]
-        return env_value if isinstance(env_value, str) else str(env_value)
+        value = env_map[var_name]
+        return value if isinstance(value, str) else str(value)
 
-    return _ENV_VAR_RE.sub(replace, value)
+    expanded = _ENV_VAR_RE.sub(replace, text)
+    if missing:
+        raise ValueError("unknown env var(s): " + ", ".join(missing))
+    return expanded
 
 
-def load_hooks(path: Path, env: Mapping[str, str] | None = None) -> list[HookSpec]:
-    """Load and validate the YAML webhook configuration file."""
-    env_map: Mapping[str, str] = os.environ if env is None else env
-    if not path.exists():
-        return []
-    try:
-        raw_text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise WebhookConfigError(
-            [f"could not read webhooks config {path}: {type(exc).__name__}"]
-        ) from exc
-    if not raw_text.strip():
-        return []
-    try:
-        data = yaml.safe_load(raw_text)
-    except yaml.YAMLError as exc:
-        problem = getattr(exc, "problem", None) or type(exc).__name__
-        mark = getattr(exc, "problem_mark", None)
-        where = f" (line {mark.line + 1})" if mark is not None else ""
-        raise WebhookConfigError([f"invalid YAML in {path}: {problem}{where}"]) from exc
-    if data is None:
-        return []
-    if not isinstance(data, list):
-        raise WebhookConfigError(["webhooks config must be a YAML list of hooks"])
+def _row_enabled(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
 
+
+def looks_like_ciphertext(value: Any) -> bool:
+    if not isinstance(value, str) or not value.startswith("v1:"):
+        return False
+    parts = value.split(":")
+    return len(parts) == 3 and bool(parts[1]) and bool(parts[2])
+
+
+_looks_like_ciphertext = looks_like_ciphertext
+
+
+def seal_header_value(value: str, secrets: SecretStore | None = None) -> str | dict[str, str]:
+    """Encrypt a header value into a marker dict when encryption is enabled."""
+    store = secrets if secrets is not None else SecretStore()
+    if not store.enabled or not value:
+        return value
+    return {_HEADER_ENCRYPTED_KEY: store.encrypt(value)}
+
+
+def unseal_header_value(value: Any, secrets: SecretStore | None = None) -> str:
+    """Return the plaintext value for a stored header value (plain or encrypted)."""
+    store = secrets if secrets is not None else SecretStore()
+    if isinstance(value, Mapping) and _HEADER_ENCRYPTED_KEY in value:
+        ciphertext = value[_HEADER_ENCRYPTED_KEY]
+        if not isinstance(ciphertext, str):
+            raise ValueError("encrypted header value must be a string")
+        return store.unseal(ciphertext, True) or ""
+    if _looks_like_ciphertext(value):
+        return store.unseal(value, True) or ""
+    if not isinstance(value, str):
+        raise ValueError("header values must be strings")
+    return value
+
+
+def _parse_events(raw_events: Any) -> tuple[list[Any], str | None]:
+    if raw_events is None or raw_events == "":
+        return [], "events is required"
+    if isinstance(raw_events, str):
+        text = raw_events.strip()
+        if not text:
+            return [], "events is required"
+        try:
+            parsed: Any = json.loads(text)
+        except (TypeError, ValueError):
+            parsed = text
+        if isinstance(parsed, str):
+            return [parsed], None
+        if isinstance(parsed, list):
+            if not parsed:
+                return [], "events must not be empty"
+            return parsed, None
+        return [], "events must be a list of event names"
+    if isinstance(raw_events, list):
+        if not raw_events:
+            return [], "events must not be empty"
+        return raw_events, None
+    return [], "events must be a list of event names"
+
+
+def hooks_from_rows_with_errors(
+    rows: Sequence[Mapping[str, Any]],
+    secrets: SecretStore | None = None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[list[HookSpec], list[str]]:
+    """Build validated hook specs from ``webhooks`` table rows.
+
+    ``${ENV_VAR}`` references are intentionally left unexpanded here and are
+    resolved by :class:`WebhookDeliveryClient` right before sending. ``env`` is
+    accepted for backwards compatibility and ignored.
+    """
+    del env
+    store = secrets if secrets is not None else SecretStore()
+    ordered = sorted(rows, key=lambda row: int(row.get("id") or 0))
     errors: list[str] = []
     hooks: list[HookSpec] = []
     seen_names: set[str] = set()
 
-    for index, item in enumerate(data):
-        label = f"hook #{index + 1}"
-        if not isinstance(item, Mapping):
-            errors.append(f"{label}: must be a mapping")
+    for index, row in enumerate(ordered):
+        if not isinstance(row, Mapping):
+            errors.append(f"hook #{index + 1}: must be a mapping")
+            continue
+        if not _row_enabled(row.get("enabled", 0)):
             continue
 
-        for key in item:
-            if not isinstance(key, str) or key not in _HOOK_KEYS:
-                errors.append(f"{label}: unknown key {key!r}")
+        label = f"hook #{index + 1}"
+        row_errors: list[str] = []
 
-        raw_name = item.get("name")
+        def err(message: str, _errors: list[str] = row_errors) -> None:
+            _errors.append(message)
+
+        raw_name = row.get("name")
         name = ""
         if isinstance(raw_name, str) and raw_name.strip():
             candidate = raw_name.strip()
             if not _HOOK_NAME_RE.match(candidate):
-                errors.append(f"{label}: name must match ^[A-Za-z0-9._-]+$")
+                err(f"{label}: name must match ^[A-Za-z0-9._-]+$")
             else:
                 name = candidate
                 label = f"hook '{name}'"
         else:
-            errors.append(f"{label}: name is required and must be a non-empty string")
+            err(f"{label}: name is required and must be a non-empty string")
         if name:
             if name in seen_names:
-                errors.append(f"duplicate hook name '{name}'")
+                err(f"duplicate hook name '{name}'")
             else:
                 seen_names.add(name)
 
-        raw_url = item.get("url")
+        raw_url = row.get("url")
         url = ""
         if not isinstance(raw_url, str) or not raw_url.strip():
-            errors.append(f"{label}: url is required and must be a string")
+            err(f"{label}: url is required and must be a string")
         else:
-            url = _expand_env(raw_url.strip(), env_map, label, "url", errors)
-            parsed = urlparse(url)
-            if parsed.scheme not in ("http", "https") or not parsed.netloc:
-                errors.append(f"{label}: url must be an http(s) URL")
+            url = raw_url.strip()
+            url_error = _validate_url_template(url)
+            if url_error is not None:
+                err(f"{label}: {url_error}")
 
+        event_items, event_error = _parse_events(row.get("events"))
         events: set[str] = set()
-        if "events" not in item or item.get("events") is None:
-            errors.append(f"{label}: events is required")
-        else:
-            raw_events = item["events"]
-            if isinstance(raw_events, str):
-                event_items: list[Any] = [raw_events]
-            elif isinstance(raw_events, list):
-                event_items = raw_events
-                if not raw_events:
-                    errors.append(f"{label}: events must not be empty")
-            else:
-                errors.append(f"{label}: events must be a list of event names")
-                event_items = []
-            for event in event_items:
-                if not isinstance(event, str):
-                    errors.append(f"{label}: invalid event {event!r}")
-                    continue
-                event_name = event.strip()
-                if event_name != "*" and event_name not in EVENT_TYPES:
-                    errors.append(f"{label}: invalid event '{event_name}'")
-                    continue
-                if event_name:
-                    events.add(event_name)
+        if event_error is not None:
+            err(f"{label}: {event_error}")
+        for event in event_items:
+            if not isinstance(event, str):
+                err(f"{label}: invalid event {event!r}")
+                continue
+            event_name = event.strip()
+            if event_name != "*" and event_name not in EVENT_TYPES:
+                err(f"{label}: invalid event '{event_name}'")
+                continue
+            if event_name:
+                events.add(event_name)
 
-        raw_method = item.get("method", "POST")
-        method = "POST"
-        if not isinstance(raw_method, str):
-            errors.append(f"{label}: method must be one of GET, POST, PUT, PATCH")
+        raw_method = row.get("method")
+        if raw_method is None or raw_method == "":
+            method = "POST"
+        elif not isinstance(raw_method, str):
+            err(f"{label}: method must be one of GET, POST, PUT, PATCH")
+            method = "POST"
         else:
             method = raw_method.strip().upper()
             if method not in _ALLOWED_METHODS:
-                errors.append(f"{label}: method must be one of GET, POST, PUT, PATCH")
+                err(f"{label}: method must be one of GET, POST, PUT, PATCH")
                 method = "POST"
 
-        headers: dict[str, str] = {}
-        if "headers" in item and item["headers"] is not None:
-            raw_headers = item["headers"]
-            if not isinstance(raw_headers, Mapping):
-                errors.append(f"{label}: headers must be a mapping")
+        raw_headers = row.get("headers")
+        header_items: Mapping[str, Any] = {}
+        if raw_headers is None or raw_headers == "":
+            header_items = {}
+        elif isinstance(raw_headers, Mapping):
+            header_items = raw_headers
+        elif isinstance(raw_headers, str):
+            try:
+                parsed_headers = json.loads(raw_headers)
+            except (TypeError, ValueError):
+                err(f"{label}: headers must be a mapping")
             else:
-                for header_name, header_value in raw_headers.items():
-                    if not isinstance(header_name, str) or not header_name.strip():
-                        errors.append(f"{label}: header names must be non-empty strings")
-                        continue
-                    if not isinstance(header_value, str):
-                        errors.append(f"{label}: header '{header_name}' value must be a string")
-                        continue
-                    headers[header_name] = _expand_env(
-                        header_value, env_map, label, f"header '{header_name}'", errors
-                    )
+                if parsed_headers is None:
+                    parsed_headers = {}
+                if isinstance(parsed_headers, Mapping):
+                    header_items = parsed_headers
+                else:
+                    err(f"{label}: headers must be a mapping")
+        else:
+            err(f"{label}: headers must be a mapping")
+
+        headers: dict[str, str] = {}
+        for header_name, header_value in header_items.items():
+            if not isinstance(header_name, str) or not header_name.strip():
+                err(f"{label}: header names must be non-empty strings")
+                continue
+            try:
+                plain_value = unseal_header_value(header_value, store)
+            except ValueError as exc:
+                err(f"{label}: header '{header_name}': {exc}")
+                continue
+            if _has_malformed_env_ref(plain_value):
+                err(f"{label}: header '{header_name}' contains a malformed ${{ENV_VAR}} reference")
+                continue
+            headers[header_name] = plain_value
 
         secret: str | None = None
-        if "secret" in item and item["secret"] is not None:
-            raw_secret = item["secret"]
+        raw_secret = row.get("secret")
+        if raw_secret is not None and raw_secret != "":
             if not isinstance(raw_secret, str):
-                errors.append(f"{label}: secret must be a string")
+                err(f"{label}: secret must be a string")
             else:
-                expanded_secret = _expand_env(raw_secret, env_map, label, "secret", errors)
-                secret = expanded_secret or None
+                encrypted_secret = bool(row.get("secret_encrypted")) or (
+                    _looks_like_ciphertext(raw_secret)
+                )
+                try:
+                    plain_secret = store.unseal(raw_secret, 1) if encrypted_secret else raw_secret
+                except ValueError as exc:
+                    err(f"{label}: secret: {exc}")
+                else:
+                    if plain_secret is not None:
+                        if _has_malformed_env_ref(plain_secret):
+                            err(f"{label}: secret contains a malformed ${{ENV_VAR}} reference")
+                        else:
+                            secret = plain_secret or None
 
         int_values: dict[str, int] = {"timeout_seconds": 20, "retries": 5}
         for key, default_value in (("timeout_seconds", 20), ("retries", 5)):
-            if key not in item:
-                continue
-            value = item[key]
-            if not _is_int(value) or value < 0:
-                errors.append(f"{label}: {key} must be a non-negative integer")
+            value = row.get(key)
+            if value is None:
+                int_values[key] = default_value
+            elif not _is_int(value) or value < 0:
+                err(f"{label}: {key} must be a non-negative integer")
                 int_values[key] = default_value
             else:
                 int_values[key] = int(value)
         timeout_seconds = int_values["timeout_seconds"]
         retries = int_values["retries"]
 
+        raw_gate = row.get("gate")
         gate = False
-        if "gate" in item:
-            raw_gate = item["gate"]
-            if isinstance(raw_gate, bool):
-                gate = raw_gate
-            else:
-                errors.append(f"{label}: gate must be a boolean")
+        if raw_gate is None:
+            gate = False
+        elif isinstance(raw_gate, bool):
+            gate = raw_gate
+        elif _is_int(raw_gate) and raw_gate in (0, 1):
+            gate = bool(raw_gate)
+        else:
+            err(f"{label}: gate must be a boolean")
 
         gate_failure = "block"
-        if "gate_failure" in item:
-            raw_gate_failure = item["gate_failure"]
-            if isinstance(raw_gate_failure, str) and (
-                raw_gate_failure.strip().lower() in _ALLOWED_GATE_FAILURES
+        raw_gate_failure = row.get("gate_failure")
+        if raw_gate_failure is not None:
+            if (
+                isinstance(raw_gate_failure, str)
+                and raw_gate_failure.strip().lower() in _ALLOWED_GATE_FAILURES
             ):
                 gate_failure = raw_gate_failure.strip().lower()
             else:
-                errors.append(f"{label}: gate_failure must be 'block' or 'continue'")
+                err(f"{label}: gate_failure must be 'block' or 'continue'")
 
-        payload = item.get("payload")
+        payload: Any = None
+        raw_payload = row.get("payload")
+        if raw_payload is not None:
+            if isinstance(raw_payload, str):
+                if raw_payload.strip() == "":
+                    payload = None
+                else:
+                    try:
+                        payload = json.loads(raw_payload)
+                    except (TypeError, ValueError):
+                        payload = raw_payload
+            else:
+                payload = raw_payload
         if _has_malformed_template(payload):
-            errors.append(f"{label}: payload contains malformed template syntax")
+            err(f"{label}: payload contains malformed template syntax")
 
-        if name and url:
+        if row_errors:
+            errors.extend(row_errors)
+        elif name and url:
             hooks.append(
                 HookSpec(
                     name=name,
@@ -322,8 +444,18 @@ def load_hooks(path: Path, env: Mapping[str, str] | None = None) -> list[HookSpe
                 )
             )
 
+    return hooks, errors
+
+
+def hooks_from_rows(
+    rows: Sequence[Mapping[str, Any]],
+    secrets: SecretStore | None = None,
+    env: Mapping[str, str] | None = None,
+) -> list[HookSpec]:
+    """Build validated hook specs, raising ``ValueError`` when any row is invalid."""
+    hooks, errors = hooks_from_rows_with_errors(rows, secrets=secrets, env=env)
     if errors:
-        raise WebhookConfigError(errors)
+        raise ValueError("\n".join(errors))
     return hooks
 
 
@@ -417,23 +549,40 @@ class WebhookDeliveryClient:
         delivery_id: str,
         attempt: int,
         event_type: str = "",
+        env: Mapping[str, str] | None = None,
     ) -> DeliveryResponse:
+        env_map: Mapping[str, str] = os.environ if env is None else env
+        try:
+            target_url = expand_env_vars(hook.url, env_map)
+            expanded_headers = {
+                name: expand_env_vars(value, env_map) for name, value in hook.headers.items()
+            }
+            secret = expand_env_vars(hook.secret, env_map) if hook.secret else None
+        except ValueError as exc:
+            log.warning("webhook '%s': %s", hook.name, exc)
+            error = f"environment expansion failed: {exc}"[:_MAX_ERROR_LENGTH]
+            return DeliveryResponse(ok=False, status=None, text="", error=error)
+        parsed_url = urlparse(target_url)
+        if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+            error = "url must be an http(s) URL after environment expansion"
+            log.warning("webhook '%s': %s", hook.name, error)
+            return DeliveryResponse(ok=False, status=None, text="", error=error[:_MAX_ERROR_LENGTH])
         raw_bytes = body.encode("utf-8")
         headers: dict[str, str] = {
             "Content-Type": "application/json",
-            **hook.headers,
+            **expanded_headers,
             "X-Usherr-Event": event_type,
             "X-Usherr-Event-Id": event_id,
             "X-Usherr-Delivery": delivery_id,
             "X-Usherr-Attempt": str(attempt),
         }
-        if hook.secret:
-            headers["X-Usherr-Signature"] = sign_body(raw_bytes, hook.secret)
+        if secret:
+            headers["X-Usherr-Signature"] = sign_body(raw_bytes, secret)
         timeout = aiohttp.ClientTimeout(total=hook.timeout_seconds)
         try:
             async with self.session.request(
                 hook.method,
-                hook.url,
+                target_url,
                 headers=headers,
                 data=raw_bytes,
                 timeout=timeout,

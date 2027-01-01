@@ -9,17 +9,18 @@ from discord.ext import commands
 
 import usherr.bot as bot_module
 from usherr.bot import UsherrBot
-from usherr.clients.webhooks import WebhookConfigError
 from usherr.clock import SystemClock
 from usherr.config import Settings
 
 
-def _patch_setup(monkeypatch, *, hooks=None, load_error: Exception | None = None):
+def _patch_setup(monkeypatch, *, hooks=None, rows=None, load_error: Exception | None = None):
     session = MagicMock(name="session")
     session.close = AsyncMock()
     repo = MagicMock(name="repo")
     repo.initialize = AsyncMock()
     repo.close = AsyncMock()
+    webhook_rows = rows if rows is not None else []
+    repo.list_webhooks = AsyncMock(return_value=webhook_rows)
     clients = {
         name: MagicMock(name=name)
         for name in (
@@ -33,6 +34,7 @@ def _patch_setup(monkeypatch, *, hooks=None, load_error: Exception | None = None
     notifier = MagicMock(name="notifier")
     notifier.notify_admin = AsyncMock()
     webhooks = MagicMock(name="webhooks")
+    webhooks.reload_hooks = AsyncMock()
     webhooks.recover_interrupted_gates = AsyncMock(return_value=0)
     webhooks.drain_outbox = AsyncMock()
     onboarding = MagicMock(name="onboarding")
@@ -54,8 +56,10 @@ def _patch_setup(monkeypatch, *, hooks=None, load_error: Exception | None = None
     for name, obj in clients.items():
         monkeypatch.setattr(bot_module, name, MagicMock(return_value=obj))
     monkeypatch.setattr(bot_module, "DiscordNotifier", MagicMock(return_value=notifier))
-    load_hooks = MagicMock(return_value=hooks or [], side_effect=load_error)
-    monkeypatch.setattr(bot_module, "load_hooks", load_hooks)
+    secrets_store = MagicMock(name="secrets_store")
+    monkeypatch.setattr(bot_module, "SecretStore", MagicMock(return_value=secrets_store))
+    hooks_loader = MagicMock(return_value=hooks or [], side_effect=load_error)
+    monkeypatch.setattr(bot_module, "hooks_from_rows", hooks_loader)
     monkeypatch.setattr(bot_module, "WebhookService", MagicMock(return_value=webhooks))
     monkeypatch.setattr(bot_module, "OnboardingService", MagicMock(return_value=onboarding))
     monkeypatch.setattr(bot_module, "MembershipService", MagicMock(return_value=membership))
@@ -69,7 +73,9 @@ def _patch_setup(monkeypatch, *, hooks=None, load_error: Exception | None = None
         repo=repo,
         clients=clients,
         notifier=notifier,
-        load_hooks=load_hooks,
+        rows=webhook_rows,
+        secrets_store=secrets_store,
+        hooks_from_rows=hooks_loader,
         webhooks=webhooks,
         onboarding=onboarding,
         membership=membership,
@@ -117,8 +123,9 @@ async def test_setup_hook_wires_services_scheduler_cogs_and_guild_sync(
     settings = make_settings(guild_id=987654321)
     bot, deps = _prepare_bot(monkeypatch, settings)
     hooks = [MagicMock(name="hook")]
+    rows = [{"id": 1, "name": "hook"}]
 
-    deps = _patch_setup(monkeypatch, hooks=hooks)
+    deps = _patch_setup(monkeypatch, hooks=hooks, rows=rows)
     monkeypatch.setattr(bot, "add_cog", AsyncMock())
     monkeypatch.setattr(bot.tree, "sync", AsyncMock(return_value=[]))
     monkeypatch.setattr(bot.tree, "copy_global_to", MagicMock())
@@ -142,13 +149,18 @@ async def test_setup_hook_wires_services_scheduler_cogs_and_guild_sync(
     bot_module.WebhookDeliveryClient.assert_called_once_with(deps.session)
     bot_module.DiscordNotifier.assert_called_once_with(bot)
     assert bot.notifier is deps.notifier
-    deps.load_hooks.assert_called_once_with(settings.webhooks_file)
-    webhook_args = bot_module.WebhookService.call_args.args
+    deps.repo.list_webhooks.assert_awaited_once_with(enabled_only=True)
+    bot_module.SecretStore.assert_called_once_with(settings.encryption_key)
+    deps.hooks_from_rows.assert_called_once_with(deps.rows, secrets=deps.secrets_store)
+    webhook_call = bot_module.WebhookService.call_args
+    webhook_args = webhook_call.args
     assert webhook_args[0] is deps.repo
     assert webhook_args[1] is hooks
     assert webhook_args[2] is deps.clients["WebhookDeliveryClient"]
     assert webhook_args[3] is deps.notifier
     assert isinstance(webhook_args[4], SystemClock)
+    assert webhook_call.kwargs["secrets"] is deps.secrets_store
+    deps.webhooks.reload_hooks.assert_awaited_once()
     deps.webhooks.recover_interrupted_gates.assert_awaited_once()
     assert bot.webhooks is deps.webhooks
 
@@ -225,15 +237,21 @@ async def test_setup_hook_syncs_globally_when_no_guild_id(make_settings, monkeyp
     deps.scheduler.start.assert_called_once()
 
 
-async def test_setup_hook_propagates_invalid_webhooks_config(make_settings, monkeypatch) -> None:
+async def test_setup_hook_propagates_invalid_webhooks_config(
+    make_settings, monkeypatch, caplog
+) -> None:
     settings = make_settings()
     bot = UsherrBot(settings)
     monkeypatch.setattr(bot, "add_cog", AsyncMock())
     monkeypatch.setattr(bot.tree, "sync", AsyncMock(return_value=[]))
     monkeypatch.setattr(bot.tree, "copy_global_to", MagicMock())
-    deps = _patch_setup(monkeypatch, load_error=WebhookConfigError(["bad hook config"]))
-    with pytest.raises(WebhookConfigError, match="bad hook config"):
+    deps = _patch_setup(monkeypatch, load_error=ValueError(["bad hook config"]))
+    with (
+        caplog.at_level(logging.ERROR, logger="usherr"),
+        pytest.raises(ValueError, match="bad hook config"),
+    ):
         await bot.setup_hook()
+    assert "invalid webhook configuration in database" in caplog.text
     deps.scheduler.start.assert_not_called()
     bot.add_cog.assert_not_awaited()
     bot.tree.sync.assert_not_awaited()

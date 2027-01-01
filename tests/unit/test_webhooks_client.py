@@ -4,7 +4,6 @@ import base64
 import hashlib
 import hmac
 import json
-from pathlib import Path
 from typing import Any
 
 import aiohttp
@@ -17,20 +16,39 @@ from usherr.clients.webhooks import (
     MAX_RESPONSE_TEXT,
     DeliveryResponse,
     HookSpec,
-    WebhookConfigError,
     WebhookDeliveryClient,
-    load_hooks,
+    expand_env_vars,
+    hooks_from_rows,
+    hooks_from_rows_with_errors,
     parse_relay,
     render_payload,
+    seal_header_value,
     sign_body,
+    unseal_header_value,
 )
-from usherr.config import ConfigError
+from usherr.secrets import SecretStore
+
+TEST_KEY = "A" * 32
 
 
-def _write(tmp_path: Path, text: str) -> Path:
-    path = tmp_path / "webhooks.yaml"
-    path.write_text(text, encoding="utf-8")
-    return path
+def _row(**overrides: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        "id": 1,
+        "name": "test-hook",
+        "enabled": 1,
+        "url": "https://hooks.test/endpoint",
+        "method": "POST",
+        "events": '["onboarding.requested"]',
+        "headers": "{}",
+        "secret": None,
+        "timeout_seconds": 20,
+        "retries": 5,
+        "gate": 0,
+        "gate_failure": "block",
+        "payload": None,
+    }
+    values.update(overrides)
+    return values
 
 
 def _hook(**overrides: Any) -> HookSpec:
@@ -43,58 +61,78 @@ def _hook(**overrides: Any) -> HookSpec:
     return HookSpec(**values)
 
 
-def test_event_types_and_config_error_subclass() -> None:
+def test_event_types_and_exports() -> None:
     assert "onboarding.requested" in EVENT_TYPES
     assert "user.guestpass.expired" in EVENT_TYPES
     assert "member.role_lost" in EVENT_TYPES
     assert len(EVENT_TYPES) == 14
-    assert issubclass(WebhookConfigError, ConfigError)
     assert issubclass(ApiError, RuntimeError)
 
 
-def test_load_hooks_missing_or_empty_file(tmp_path: Path) -> None:
-    assert load_hooks(tmp_path / "absent.yaml") == []
-    assert load_hooks(_write(tmp_path, "")) == []
-    assert load_hooks(_write(tmp_path, "   \n# only a comment\n")) == []
-    assert load_hooks(_write(tmp_path, "[]")) == []
+def test_expand_env_vars_resolves_and_lists_missing_without_values() -> None:
+    assert expand_env_vars("${A}/x/${B}", {"A": "https://a", "B": "b"}) == "https://a/x/b"
+    assert expand_env_vars("no vars") == "no vars"
+    with pytest.raises(ValueError) as exc_info:
+        expand_env_vars(
+            "${MISSING_ONE}/${MISSING_ONE}/${MISSING_TWO}",
+            {"UNUSED_SECRET": "do-not-leak-value"},
+        )
+    message = str(exc_info.value)
+    assert "MISSING_ONE" in message
+    assert "MISSING_TWO" in message
+    assert "do-not-leak-value" not in message
 
 
-def test_load_hooks_valid_config_with_env_expansion(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path,
-        """
-- name: vpn-onboard
-  url: "${N8N_BASE}/webhook/usherr-onboard"
-  events: ["onboarding.requested"]
-  method: post
-  headers:
-    Authorization: "Bearer ${VPN_TOKEN}"
-    X-Static: "yes"
-  secret: "${VPN_SECRET}"
-  timeout_seconds: 15
-  retries: 2
-  gate: true
-  gate_failure: continue
-  payload:
-    event: "${event.type}"
-    discord_id: "${data.discord.id}"
-- name: audit
-  url: "https://hooks.test/audit"
-  events: "*"
-""",
-    )
-    hooks = load_hooks(
-        path,
-        env={"N8N_BASE": "https://n8n.test", "VPN_TOKEN": "tok", "VPN_SECRET": "sec"},
-    )
+def test_expand_env_vars_defaults_to_os_environ(monkeypatch) -> None:
+    monkeypatch.setenv("USHER_TEST_WEBHOOK_BASE", "https://env.test")
+    assert expand_env_vars("${USHER_TEST_WEBHOOK_BASE}/hook") == "https://env.test/hook"
+
+
+def test_hooks_from_rows_valid_row_with_env_expansion_and_defaults() -> None:
+    rows = [
+        _row(
+            id=1,
+            name="vpn-onboard",
+            url="${N8N_BASE}/webhook/usherr-onboard",
+            events='["onboarding.requested"]',
+            method="post",
+            headers=json.dumps(
+                {
+                    "Authorization": "Bearer ${VPN_TOKEN}",
+                    "X-Static": "yes",
+                }
+            ),
+            secret="${VPN_SECRET}",
+            timeout_seconds=15,
+            retries=2,
+            gate=1,
+            gate_failure="continue",
+            payload=json.dumps(
+                {
+                    "event": "${event.type}",
+                    "discord_id": "${data.discord.id}",
+                }
+            ),
+        ),
+        _row(
+            id=2,
+            name="audit",
+            url="https://hooks.test/audit",
+            events='"*"',
+        ),
+    ]
+    hooks = hooks_from_rows(rows)
     assert len(hooks) == 2
     first = hooks[0]
     assert first.name == "vpn-onboard"
-    assert first.url == "https://n8n.test/webhook/usherr-onboard"
+    assert first.url == "${N8N_BASE}/webhook/usherr-onboard"
     assert first.events == frozenset({"onboarding.requested"})
     assert first.method == "POST"
-    assert first.headers == {"Authorization": "Bearer tok", "X-Static": "yes"}
-    assert first.secret == "sec"
+    assert first.headers == {
+        "Authorization": "Bearer ${VPN_TOKEN}",
+        "X-Static": "yes",
+    }
+    assert first.secret == "${VPN_SECRET}"
     assert first.timeout_seconds == 15
     assert first.retries == 2
     assert first.gate is True
@@ -118,74 +156,209 @@ def test_load_hooks_valid_config_with_env_expansion(tmp_path: Path) -> None:
     assert second.payload is None
 
 
-def test_load_hooks_env_defaults_to_os_environ(tmp_path: Path, monkeypatch) -> None:
+async def test_delivery_client_env_defaults_to_os_environ(aiohttp_session, monkeypatch) -> None:
     monkeypatch.setenv("USHER_TEST_WEBHOOK_BASE", "https://env.test")
-    path = _write(
-        tmp_path,
-        """
-- name: env-hook
-  url: "${USHER_TEST_WEBHOOK_BASE}/hook"
-  events: ["*"]
-""",
+    monkeypatch.setenv("USHER_TEST_WEBHOOK_TOKEN", "env-token")
+    rows = [
+        _row(
+            url="${USHER_TEST_WEBHOOK_BASE}/hook",
+            events='["*"]',
+            headers=json.dumps({"Authorization": "Bearer ${USHER_TEST_WEBHOOK_TOKEN}"}),
+        )
+    ]
+    hooks = hooks_from_rows(rows)
+    assert hooks[0].url == "${USHER_TEST_WEBHOOK_BASE}/hook"
+    client = WebhookDeliveryClient(aiohttp_session)
+    with aioresponses() as mocked:
+        mocked.post("https://env.test/hook", body="ok", status=200)
+        response = await client.send(
+            hooks[0], "{}", event_id="evt_env", delivery_id="dlv_env", attempt=1
+        )
+    assert response.ok is True
+    request = list(mocked.requests.values())[0][0]
+    assert request.kwargs["headers"]["Authorization"] == "Bearer env-token"
+
+
+async def test_delivery_client_expands_env_at_delivery(aiohttp_session) -> None:
+    hook = _hook(
+        url="${HOOK_BASE}/hook",
+        headers={"Authorization": "Bearer ${HOOK_TOKEN}", "X-Static": "yes"},
+        secret="${HOOK_SECRET}",
     )
-    hooks = load_hooks(path)
-    assert hooks[0].url == "https://env.test/hook"
+    client = WebhookDeliveryClient(aiohttp_session)
+    body = '{"hello": "world"}'
+    with aioresponses() as mocked:
+        mocked.post("https://hooks.test/hook", body="ok", status=200)
+        response = await client.send(
+            hook,
+            body,
+            event_id="evt_expand",
+            delivery_id="dlv_expand",
+            attempt=1,
+            event_type="user.mapped",
+            env={
+                "HOOK_BASE": "https://hooks.test",
+                "HOOK_TOKEN": "expanded-token",
+                "HOOK_SECRET": "expanded-secret",
+            },
+        )
+    assert response.ok is True
+    assert str(list(mocked.requests.keys())[0][1]) == "https://hooks.test/hook"
+    request = list(mocked.requests.values())[0][0]
+    headers = request.kwargs["headers"]
+    assert headers["Authorization"] == "Bearer expanded-token"
+    assert headers["X-Static"] == "yes"
+    assert headers["X-Usherr-Signature"] == sign_body(body.encode("utf-8"), "expanded-secret")
 
 
-def test_load_hooks_unknown_env_vars_aggregate_without_values(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path,
-        """
-- name: bad-env
-  url: "${MISSING_BASE}/hook"
-  events: ["*"]
-  headers:
-    Authorization: "Bearer ${MISSING_TOKEN}"
-  secret: "${MISSING_SECRET}"
-""",
+def test_hooks_from_rows_filters_disabled_and_orders_by_id() -> None:
+    rows = [
+        _row(id=4, name="c", enabled=1, events='["*"]'),
+        _row(id=1, name="off-int", enabled=0, events='["*"]'),
+        _row(id=5, name="d", enabled="true", events='["*"]'),
+        _row(id=2, name="a", enabled=1, events='["*"]'),
+        _row(id=6, name="e", enabled="false", events='["*"]'),
+        _row(id=7, name="f", enabled=False, events='["*"]'),
+        _row(id=3, name="b", enabled="1", events='["*"]'),
+    ]
+    hooks = hooks_from_rows(rows)
+    assert [hook.name for hook in hooks] == ["a", "b", "c", "d"]
+
+
+def test_hooks_from_rows_unseals_encrypted_secret_and_headers() -> None:
+    store = SecretStore(TEST_KEY)
+    encrypted_secret = store.encrypt("sign-secret")
+    sealed_header = seal_header_value("Bearer token", store)
+    assert isinstance(sealed_header, dict)
+    rows = [
+        _row(
+            id=1,
+            name="encrypted",
+            headers=json.dumps(
+                {
+                    "Authorization": sealed_header,
+                    "X-Plain": "plain",
+                }
+            ),
+            secret=encrypted_secret,
+        ),
+        _row(
+            id=2,
+            name="flagged",
+            url="https://hooks.test/flagged",
+            secret=encrypted_secret,
+            secret_encrypted=1,
+        ),
+    ]
+    hooks = hooks_from_rows(rows, secrets=store)
+    assert hooks[0].secret == "sign-secret"
+    assert hooks[0].headers == {"Authorization": "Bearer token", "X-Plain": "plain"}
+    assert hooks[1].secret == "sign-secret"
+
+
+def test_hooks_from_rows_encrypted_secret_without_key_raises() -> None:
+    encrypted_secret = SecretStore(TEST_KEY).encrypt("top-secret")
+    with pytest.raises(ValueError) as exc_info:
+        hooks_from_rows([_row(secret=encrypted_secret)])
+    message = str(exc_info.value)
+    assert "secret" in message
+    assert "top-secret" not in message
+
+
+def test_seal_and_unseal_header_value_round_trip() -> None:
+    store = SecretStore(TEST_KEY)
+    sealed = seal_header_value("Bearer token", store)
+    assert isinstance(sealed, dict)
+    assert "Bearer token" not in json.dumps(sealed)
+    assert unseal_header_value(sealed, store) == "Bearer token"
+    assert seal_header_value("", store) == ""
+    plain_store = SecretStore()
+    assert seal_header_value("plain", plain_store) == "plain"
+    assert unseal_header_value("plain", plain_store) == "plain"
+    with pytest.raises(ValueError):
+        unseal_header_value(sealed, plain_store)
+    with pytest.raises(ValueError):
+        unseal_header_value({"__encrypted__": 5}, store)
+    with pytest.raises(ValueError):
+        unseal_header_value(5, store)
+    ciphertext = store.encrypt("via-string")
+    assert unseal_header_value(ciphertext, store) == "via-string"
+
+
+async def test_missing_env_vars_fail_at_delivery_without_leaking_values(
+    aiohttp_session,
+) -> None:
+    rows = [
+        _row(
+            name="bad-env",
+            url="${MISSING_BASE}/hook",
+            events='["*"]',
+            headers=json.dumps({"Authorization": "Bearer ${MISSING_TOKEN}"}),
+            secret="${MISSING_SECRET}",
+        )
+    ]
+    hooks = hooks_from_rows(rows)
+    assert len(hooks) == 1
+    assert hooks[0].url == "${MISSING_BASE}/hook"
+    client = WebhookDeliveryClient(aiohttp_session)
+    response = await client.send(
+        hooks[0],
+        "{}",
+        event_id="evt_missing",
+        delivery_id="dlv_missing",
+        attempt=1,
+        env={"UNUSED_SECRET": "do-not-leak-value"},
     )
-    with pytest.raises(WebhookConfigError) as exc_info:
-        load_hooks(path, env={"UNUSED_SECRET": "do-not-leak-value"})
-    errors = exc_info.value.errors
-    assert any("unknown env var MISSING_BASE" in e for e in errors)
-    assert any("unknown env var MISSING_TOKEN" in e for e in errors)
-    assert any("unknown env var MISSING_SECRET" in e for e in errors)
-    assert "do-not-leak-value" not in str(exc_info.value)
+    assert response.ok is False
+    assert response.status is None
+    assert response.error is not None
+    assert "MISSING_BASE" in response.error
+    assert "do-not-leak-value" not in response.error
 
 
-def test_load_hooks_validation_aggregates_errors(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path,
-        """
-- name: one
-  url: "ftp://bad.test/hook"
-  events: ["not.an.event"]
-  method: DELETE
-  headers:
-    X-Num: 123
-  secret: 42
-  timeout_seconds: "20"
-  retries: -1
-  gate: "yes"
-  gate_failure: explode
-  unknown_extra: super-secret-extra-value
-  payload:
-    broken: "${event.type"
-- name: one
-  url: "https://hooks.test/two"
-  events: []
-- not-a-mapping
-""",
-    )
-    with pytest.raises(WebhookConfigError) as exc_info:
-        load_hooks(path, env={})
-    joined = "\n".join(exc_info.value.errors)
-    assert "unknown key 'unknown_extra'" in joined
-    assert "super-secret-extra-value" not in joined
+def test_hooks_from_rows_with_errors_skips_bad_hooks_and_keeps_good_ones() -> None:
+    rows = [
+        _row(id=1, name="bad", url="ftp://bad.test/hook", events='["*"]'),
+        _row(id=2, name="good", url="https://hooks.test/good", events='["*"]'),
+        _row(
+            id=3,
+            name="bad-secret",
+            url="https://hooks.test/secret",
+            events='["*"]',
+            secret="v1:bad:cipher",
+        ),
+    ]
+    hooks, errors = hooks_from_rows_with_errors(rows)
+    assert [hook.name for hook in hooks] == ["good"]
+    assert any("url must be an http(s) URL" in error for error in errors)
+    assert any("secret" in error for error in errors)
+
+
+def test_hooks_from_rows_validation_aggregates_errors() -> None:
+    rows = [
+        _row(
+            id=1,
+            name="one",
+            url="ftp://bad.test/hook",
+            events='["not.an.event"]',
+            method="DELETE",
+            headers='{"X-Num": 123}',
+            secret=42,
+            timeout_seconds="20",
+            retries=-1,
+            gate="yes",
+            gate_failure="explode",
+            payload='{"broken": "${event.type"}',
+        ),
+        _row(id=2, name="one", url="https://hooks.test/two", events="[]"),
+    ]
+    with pytest.raises(ValueError) as exc_info:
+        hooks_from_rows(rows, env={})
+    joined = str(exc_info.value)
     assert "url must be an http(s) URL" in joined
     assert "invalid event 'not.an.event'" in joined
     assert "method must be one of GET, POST, PUT, PATCH" in joined
-    assert "header 'X-Num' value must be a string" in joined
+    assert "header 'X-Num'" in joined
     assert "secret must be a string" in joined
     assert "timeout_seconds must be a non-negative integer" in joined
     assert "retries must be a non-negative integer" in joined
@@ -194,34 +367,28 @@ def test_load_hooks_validation_aggregates_errors(tmp_path: Path) -> None:
     assert "malformed template syntax" in joined
     assert "duplicate hook name 'one'" in joined
     assert "events must not be empty" in joined
-    assert "must be a mapping" in joined
 
 
-def test_load_hooks_errors_for_missing_fields_and_bad_types(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path,
-        """
-- name: 123
-  events: "not-a-list-or-event"
-  headers: [a, b]
-  timeout_seconds: true
-  retries: 1.5
-  gate_failure: 7
-- name: ""
-  url: 123
-  events:
-    - 5
-- name: missing-events
-  url: "https://hooks.test/missing"
-""",
-    )
-    with pytest.raises(WebhookConfigError) as exc_info:
-        load_hooks(path, env={})
-    joined = "\n".join(exc_info.value.errors)
+def test_hooks_from_rows_errors_for_missing_fields_and_bad_types() -> None:
+    rows = [
+        _row(
+            id=1,
+            name=123,
+            events='{"a": 1}',
+            headers="[a, b]",
+            timeout_seconds=True,
+            retries=1.5,
+            gate_failure=7,
+        ),
+        _row(id=2, name="", url=123, events="[5]"),
+        _row(id=3, name="missing-events", url="https://hooks.test/missing", events=None),
+    ]
+    with pytest.raises(ValueError) as exc_info:
+        hooks_from_rows(rows, env={})
+    joined = str(exc_info.value)
     assert "name is required" in joined
+    assert "events must be a list of event names" in joined
     assert "events is required" in joined
-    assert "invalid event 'not-a-list-or-event'" in joined
-    assert "events must be a list of event names" not in joined
     assert "headers must be a mapping" in joined
     assert "timeout_seconds must be a non-negative integer" in joined
     assert "retries must be a non-negative integer" in joined
@@ -231,102 +398,54 @@ def test_load_hooks_errors_for_missing_fields_and_bad_types(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize("method", ["GET", "POST", "PUT", "PATCH", "get"])
-def test_load_hooks_methods(tmp_path: Path, method: str) -> None:
-    path = _write(
-        tmp_path,
-        f"""
-- name: m
-  url: "https://hooks.test/hook"
-  events: ["*"]
-  method: "{method}"
-""",
-    )
-    assert load_hooks(path)[0].method == method.upper()
+def test_hooks_from_rows_methods(method: str) -> None:
+    hooks = hooks_from_rows([_row(method=method, events='["*"]')])
+    assert hooks[0].method == method.upper()
 
 
 @pytest.mark.parametrize("name", ["bad name", "bad/name", "bad:name", "bad?name"])
-def test_load_hooks_rejects_invalid_hook_names(tmp_path: Path, name: str) -> None:
-    path = _write(
-        tmp_path,
-        f"""
-- name: "{name}"
-  url: "https://hooks.test/hook"
-  events: ["*"]
-""",
+def test_hooks_from_rows_rejects_invalid_hook_names(name: str) -> None:
+    with pytest.raises(ValueError) as exc_info:
+        hooks_from_rows([_row(name=name, events='["*"]')], env={})
+    assert "name must match" in str(exc_info.value)
+
+
+def test_hooks_from_rows_accepts_valid_hook_name_characters() -> None:
+    hooks = hooks_from_rows([_row(name="hook_1.test-2", events='["*"]')])
+    assert hooks[0].name == "hook_1.test-2"
+
+
+def test_hooks_from_rows_allows_zero_timeout_and_retries() -> None:
+    hooks = hooks_from_rows([_row(name="zero", events='["*"]', timeout_seconds=0, retries=0)])
+    assert hooks[0].timeout_seconds == 0
+    assert hooks[0].retries == 0
+
+
+def test_hooks_from_rows_events_single_string_event() -> None:
+    hooks = hooks_from_rows([_row(name="single", events="user.mapped")])
+    assert hooks[0].events == frozenset({"user.mapped"})
+
+
+async def test_url_is_validated_after_env_expansion_at_delivery(aiohttp_session) -> None:
+    hooks = hooks_from_rows([_row(name="bad", url="${BASE}", events='["*"]')])
+    assert hooks[0].url == "${BASE}"
+    client = WebhookDeliveryClient(aiohttp_session)
+    response = await client.send(
+        hooks[0],
+        "{}",
+        event_id="evt_bad_url",
+        delivery_id="dlv_bad_url",
+        attempt=1,
+        env={"BASE": "not a url"},
     )
-    with pytest.raises(WebhookConfigError) as exc_info:
-        load_hooks(path, env={})
-    assert any("name must match" in error for error in exc_info.value.errors)
+    assert response.ok is False
+    assert response.error is not None
+    assert "http(s) URL" in response.error
 
 
-def test_load_hooks_accepts_valid_hook_name_characters(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path,
-        """
-- name: "hook_1.test-2"
-  url: "https://hooks.test/hook"
-  events: ["*"]
-""",
-    )
-    assert load_hooks(path)[0].name == "hook_1.test-2"
-
-
-def test_load_hooks_allows_zero_timeout_and_retries(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path,
-        """
-- name: zero
-  url: "https://hooks.test/hook"
-  events: ["*"]
-  timeout_seconds: 0
-  retries: 0
-""",
-    )
-    hook = load_hooks(path)[0]
-    assert hook.timeout_seconds == 0
-    assert hook.retries == 0
-
-
-def test_load_hooks_events_single_string_event(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path,
-        """
-- name: single
-  url: "https://hooks.test/hook"
-  events: "user.mapped"
-""",
-    )
-    assert load_hooks(path)[0].events == frozenset({"user.mapped"})
-
-
-def test_load_hooks_url_after_env_expansion_is_validated(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path,
-        """
-- name: bad
-  url: "${BASE}"
-  events: ["*"]
-""",
-    )
-    with pytest.raises(WebhookConfigError) as exc_info:
-        load_hooks(path, env={"BASE": "not a url"})
-    assert any("url must be an http(s) URL" in e for e in exc_info.value.errors)
-
-
-def test_load_hooks_top_level_not_list_and_invalid_yaml(tmp_path: Path) -> None:
-    with pytest.raises(WebhookConfigError, match="YAML list"):
-        load_hooks(_write(tmp_path, "name: single\nurl: https://hooks.test\n"))
-    with pytest.raises(WebhookConfigError) as exc_info:
-        load_hooks(_write(tmp_path, "- name: [unterminated\n"))
-    assert "invalid YAML" in str(exc_info.value)
-    assert isinstance(exc_info.value, ConfigError)
-
-
-def test_load_hooks_unreadable_path_raises(tmp_path: Path) -> None:
-    directory = tmp_path / "dir.yaml"
-    directory.mkdir()
-    with pytest.raises(WebhookConfigError, match="could not read"):
-        load_hooks(directory)
+def test_hooks_from_rows_payload_plain_string_template() -> None:
+    hooks = hooks_from_rows([_row(events='["*"]', payload="${event.type}")])
+    assert hooks[0].payload == "${event.type}"
 
 
 def _envelope() -> dict[str, Any]:
