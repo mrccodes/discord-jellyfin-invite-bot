@@ -4,6 +4,8 @@ services:
     container_name: usherr
     restart: unless-stopped
     user: "568:568"
+    ports:
+      - "${WEB_UI_PORT:-8701}:${WEB_UI_PORT:-8701}"
     env_file: .env
     # DATA_PATH must already exist and be writable by UID/GID 568
     # (or override `user:` to match the owner of the data directory).

@@ -1,83 +1,65 @@
-# Webhooks (VPN onboarding and offboarding)
+# Webhooks & n8n recipes
 
-usherr emits generic outbound HTTP webhooks for lifecycle events. It has **no
-native VPN provider integrations**: automation such as n8n verifies eligibility,
-provisions VPN accounts/peers/configs, pushes firewall rules, and returns DM content
-through the gate response contract. Offboarding works the other way: usherr emits
-events (kick, leave, role loss, suspension, guest-pass expiry) and your automation
-revokes access.
+usherr emits generic outbound HTTP webhooks for lifecycle events. It has **no native
+VPN provider integrations**: automation such as n8n verifies eligibility, provisions
+VPN accounts/peers/configs, pushes firewall rules, and returns DM content through
+the gate response contract. Offboarding works the other way: usherr emits events
+(kick, leave, role loss, suspension, guest-pass expiry) and your automation revokes
+access.
 
-## Configuration file
+## Managing hooks: the `/webhooks` page
 
-Webhooks are configured in a YAML file at `WEBHOOKS_FILE` (default
-`$DATA_DIR/webhooks.yaml`, i.e. `/data/webhooks.yaml`). The file is read at startup;
-restart usherr after changing it.
+All webhooks are managed in the Web UI at `/webhooks` — create, edit, enable/disable,
+delete, send a test event, and inspect delivery history. Hooks are stored in the
+database, not in a config file.
 
-- File missing or empty/whitespace only → webhooks disabled (no behavior change).
-- Invalid YAML, a non-list top level, unknown keys, duplicate names, invalid events,
-  malformed templates, unknown `${ENV_VAR}` references, or invalid values fail
-  startup (and `usherr --check-config` exits `1`) with a list of every problem.
-- All problems in the file are collected and reported together.
+Each hook has these fields:
 
-Example:
+| Field | Default | Notes |
+| --- | --- | --- |
+| **Name** | required | Unique; letters, digits, `.`, `_`, `-` (`^[A-Za-z0-9._-]+$`). Used in delivery IDs and logs. |
+| **Enabled** | on | Disabled hooks are skipped for new events. |
+| **Events** | required | One or more event names from the catalog below, or `*` for all events. At least one is required. |
+| **Method** | `POST` | One of `GET`, `POST`, `PUT`, `PATCH`. |
+| **URL** | required | `http://` or `https://` URL. Supports `${ENV_VAR}` references. Prefer `https://`. |
+| **Headers** | empty | Extra request headers (name → value). Values support `${ENV_VAR}` references. Secret values are encrypted individually when encryption is enabled. |
+| **Signing secret** | none | Optional HMAC-SHA256 key. Supports `${ENV_VAR}` references; empty disables signing for this hook. Stored encrypted when encryption is enabled. |
+| **Timeout (seconds)** | `20` | Per-attempt HTTP timeout (non-negative integer). |
+| **Retries** | `5` | Additional attempts after the first; maximum attempts = `1 + retries` (non-negative integer). |
+| **Gate** | off | Only meaningful for `onboarding.requested`: run inline before an invite is minted and parse the response relay contract. On other events a gate hook is treated as a normal async hook. |
+| **Gate failure** | `block` | `block` or `continue`. Only relevant for gate hooks: abort onboarding or log and continue. |
+| **Payload template** | default envelope | Optional custom JSON payload template with `${path}` placeholders (see below). Leave empty for the default JSON envelope. |
 
-```yaml
-- name: vpn-onboard
-  url: https://n8n.example.com/webhook/usherr-onboard
-  events: ["onboarding.requested"]
-  method: POST
-  headers:
-    Authorization: "Bearer ${VPN_WEBHOOK_TOKEN}"
-  secret: "${VPN_WEBHOOK_SECRET}"
-  timeout_seconds: 20
-  retries: 3
-  gate: true
-  gate_failure: block
-  payload:
-    event: "${event.type}"
-    discord_id: "${data.discord.id}"
-    username: "${data.discord.username}"
-    roles: "${data.discord.roles}"
-    source: "${data.source}"
-    guestpass: "${data.guestpass}"
-    duration_seconds: "${data.duration_seconds}"
-```
+**Send test event** runs as a background job and records a delivery you can inspect
+in the delivery history. The editor's sample preview renders your payload template
+against a sample event envelope so you can check `${path}` placeholders before
+saving.
 
-### Schema
+An event is delivered to every **enabled** hook whose events include the type or
+`*`. The delivery history shows status (`pending`, `delivering`, `gating`,
+`delivered`, `failed`), attempts, HTTP status, last error, and a **Retry** action for
+failed deliveries. Pending deliveries (and retried ones) are drained by the outbox
+worker.
 
-| Key | Type | Default | Validation / notes |
-| --- | --- | --- | --- |
-| `name` | string | required | Unique non-empty name matching `^[A-Za-z0-9._-]+$`. Used in delivery IDs and logs. |
-| `url` | string | required | `http://` or `https://` URL. Supports `${ENV_VAR}` expansion. Prefer `https://`. |
-| `events` | string or list of strings | required | One event name, a list of event names, or `"*"` for all events. Empty list or unknown event names are errors. |
-| `method` | string | `POST` | One of `GET`, `POST`, `PUT`, `PATCH` (case-insensitive). |
-| `headers` | mapping string → string | `{}` | Extra request headers. Values support `${ENV_VAR}` expansion. |
-| `secret` | string | none | Optional HMAC-SHA256 signing key. Supports `${ENV_VAR}` expansion; empty value disables signing for that hook. |
-| `timeout_seconds` | non-negative integer | `20` | Per-attempt HTTP timeout. |
-| `retries` | non-negative integer | `5` | Additional attempts after the first. Maximum attempts = `1 + retries`. |
-| `gate` | boolean | `false` | Only meaningful for `onboarding.requested`: run inline before an invite is minted and parse the response relay contract. On other events a `gate: true` hook is treated as a normal async hook. |
-| `gate_failure` | string | `block` | `block` or `continue` (case-insensitive). Only relevant for gate hooks: abort onboarding or log and continue. |
-| `payload` | any YAML/JSON value | default envelope | Optional custom JSON payload template. Values may contain `${path}` placeholders resolved against the event envelope. |
-
-Unknown keys are rejected. `timeout_seconds` and `retries` must be integers (bools
-rejected). An event is delivered to every hook whose `events` includes the type or
-`"*"`, preserving config order.
-
-### `${ENV_VAR}` expansion vs `${path}` payload templates
+### `${ENV_VAR}` references vs `${path}` payload templates
 
 These are two different mechanisms:
 
-- **Environment expansion (`${ENV_VAR}`)** happens once at config load on `url`,
-  `headers` values, and `secret` only. `${NAME}` is replaced with the process
-  environment variable `NAME`; an unknown variable is a config error (an empty value
-  expands to an empty string). Use this to keep tokens and signing secrets in `.env`.
-- **Payload templating (`${path}`)** happens per event when rendering `payload`. It
-  is **not** environment expansion. Placeholders are resolved against the event
-  envelope (`event.*`, `data.*`, or root envelope keys). Secrets placed in `payload`
-  are treated as template paths and resolve to an empty string (with a warning) —
-  keep secrets in `url`, `headers`, or `secret`.
+- **Environment references (`${ENV_VAR}`)** are available in the **URL**, **header
+  values**, and **signing secret** only. `${NAME}` is replaced with the process
+  environment variable `NAME` (for example from `.env`). An unknown variable is a
+  configuration error (an empty value expands to an empty string). Environment
+  variables are fixed when the container starts, so restart the container after
+  changing `.env`.
+- **Payload templating (`${path}`)** happens per event when rendering the payload
+  template. It is **not** environment expansion. Placeholders are resolved against
+  the event envelope (`event.*`, `data.*`, or root envelope keys). Secrets placed in
+  a payload template are treated as template paths and resolve to an empty string
+  (with a warning) — keep secrets in the URL, headers, or signing secret.
 
-Default payload (when `payload` is omitted) is the JSON envelope:
+### Default payload
+
+When the payload template is empty, the request body is the JSON envelope:
 
 ```json
 {
@@ -88,23 +70,40 @@ Default payload (when `payload` is omitted) is the JSON envelope:
 }
 ```
 
-Custom payload rendering rules:
+### Custom payload rendering rules
 
-- Strings are rendered recursively through the YAML/JSON structure.
+- Strings are rendered recursively through the JSON structure.
 - If a string is **exactly** one placeholder (`"${path}"`), the resolved value keeps
   its original type (boolean, number, list, object, `null`). `"${event.type}"`
-  becomes a string; `"${data.guestpass}"` becomes a boolean; `"${data.discord.roles}"`
-  becomes an array.
+  becomes a string; `"${data.guestpass}"` becomes a boolean;
+  `"${data.discord.roles}"` becomes an array.
 - If a placeholder is embedded in a larger string (`"user ${data.discord.id}"`),
   the value is converted to text: objects/arrays are JSON-encoded, `null` becomes
   `""`.
 - A missing path resolves to `""` and logs a warning.
-- Malformed placeholder syntax in `payload` (unclosed `${`, invalid path characters)
-  is a config error. Paths use dot segments; `event.id`, `event.type`,
+- Malformed placeholder syntax (unclosed `${`, invalid path characters) is rejected
+  by validation. Paths use dot segments; `event.id`, `event.type`,
   `event.created_at`, and `data.*` are the supported forms (root envelope keys such
   as `id` also resolve).
-- If `payload` is a string instead of a structure, that string is the request body;
-  structures are serialized as JSON.
+- If the template is a plain string instead of a JSON structure, that string is the
+  request body; structures are serialized as JSON.
+
+Example template:
+
+```json
+{
+  "event": "${event.type}",
+  "discord_id": "${data.discord.id}",
+  "username": "${data.discord.username}",
+  "roles": "${data.discord.roles}",
+  "source": "${data.source}",
+  "guestpass": "${data.guestpass}",
+  "duration_seconds": "${data.duration_seconds}"
+}
+```
+
+Note that the example above targets `onboarding.requested`; fields not present on
+other events resolve to `""`.
 
 ## Event catalog
 
@@ -128,13 +127,13 @@ to matching hooks.
 | `user.unblocked` | `/unblock` removed a blocklist entry | `discord`, `reason` (`""`), `by` |
 | `member.joined` | Non-bot member joins the configured guild | `discord`, `guild_id` |
 | `member.left` | Member leaves or is removed (including kicks/bans observed via the gateway); no media accounts are deleted automatically | `discord`, `guild_id` |
-| `member.role_lost` | A role listed in `WATCH_ROLE_IDS` is removed from a member | `discord`, `removed_roles` (list of role ID strings), `remaining_roles` (list of role ID strings) |
+| `member.role_lost` | A role listed in watch roles is removed from a member | `discord`, `removed_roles` (list of role ID strings), `remaining_roles` (list of role ID strings) |
 
 `discord` is an object `{"id": "...", "username": "...", "display_name": "...",
 "roles": ["..."]}`. Events built from stored user rows (poll redemption, scheduler
-expiry, `/kick`/`/suspend` notifications) carry `roles: []`; events built from a live
-member carry their role ID strings. `guild_id` is a string (`""` if `GUILD_ID` is
-unset).
+expiry, kick/suspend notifications) carry `roles: []`; events built from a live
+member carry their role ID strings. `guild_id` is a string (`""` if no guild is
+configured).
 
 Example `user.kicked` envelope (default payload):
 
@@ -168,7 +167,7 @@ Example `user.kicked` envelope (default payload):
 ## Request format and headers
 
 Every delivery is an HTTP request with the rendered payload as the UTF-8 body (a
-default JSON envelope or the serialized custom `payload`).
+default JSON envelope or the serialized custom payload).
 
 | Header | Value |
 | --- | --- |
@@ -177,16 +176,16 @@ default JSON envelope or the serialized custom `payload`).
 | `X-Usherr-Event-Id` | Event ID, e.g. `evt_...` (same for all hooks/deliveries of that event) |
 | `X-Usherr-Delivery` | Delivery ID `dlv_<event id>_<hook name>`; stable across retries of the same event+hook |
 | `X-Usherr-Attempt` | Attempt number as a decimal string, starting at `1` |
-| `X-Usherr-Signature` | Only when the hook has a non-empty `secret`: `sha256=<lowercase hex HMAC-SHA256 of the exact request body bytes>` |
+| `X-Usherr-Signature` | Only when the hook has a non-empty signing secret: `sha256=<lowercase hex HMAC-SHA256 of the exact request body bytes>` |
 
-Hook-configured `headers` are sent as given; the `X-Usherr-*` headers above take
+Hook-configured headers are sent as given; the `X-Usherr-*` headers above take
 precedence over a hook header with the same name. `GET`/`POST`/`PUT`/`PATCH` are
 allowed; the body is sent even for `GET` (use `POST` in practice).
 
 ### Verifying the signature
 
-The HMAC is computed over the exact raw request body bytes with the hook `secret`
-(UTF-8 encoded):
+The HMAC is computed over the exact raw request body bytes with the hook signing
+secret (UTF-8 encoded):
 
 ```python
 import hashlib
@@ -202,11 +201,9 @@ Always verify against the raw bytes received, before JSON parsing or
 re-serialisation, and use a constant-time comparison. A `2xx` response counts as
 delivered; any other status, timeout, or network error is a failed attempt.
 
-## Delivery, retries, and the outbox
+## Gate hooks (`onboarding.requested`)
 
-### Gate hooks (`onboarding.requested` with `gate: true`)
-
-Gate hooks run inline, in config order, before an invite is created:
+Gate hooks run inline, in hook order, before an invite is created:
 
 - Maximum attempts = `1 + retries` (default `retries: 5` → 6 attempts).
 - After failed attempt *n*, usherr waits `2^n` seconds before the next attempt:
@@ -216,63 +213,19 @@ Gate hooks run inline, in config order, before an invite is created:
   if elapsed + delay ≤ 60 seconds; otherwise retries stop and the hook fails. With
   defaults and fast failures this allows 5 attempts (2 + 4 + 8 + 16 = 30s of waits; a
   32s wait would exceed the budget).
-- Each attempt uses `timeout_seconds` (default 20).
-- The delivery is also recorded in `webhook_outbox` for audit: the row starts as
-  `gating`, is updated after each failed attempt (attempts, status, error,
-  `next_attempt_at`), and ends `delivered` or `failed`.
+- Each attempt uses the hook's timeout (default 20 seconds).
+- The delivery is also recorded in the outbox for audit: the row starts as `gating`,
+  is updated after each failed attempt (attempts, status, error, `next_attempt_at`),
+  and ends `delivered` or `failed`.
 
-### Async hooks (everything else, and non-gate hooks on `onboarding.requested`)
-
-Non-gate deliveries are enqueued in `webhook_outbox` in the same transaction that
-records the event, then delivered by the scheduler's outbox worker, which runs every
-`POLL_INTERVAL` seconds (default 30):
-
-- The worker claims up to 50 due `pending` rows per sweep (`next_attempt_at` is null
-  or ≤ now), marks them `delivering`, and sends them sequentially (one drain at a
-  time, no duplicate claims).
-- Maximum attempts = `1 + retries` (default 6 attempts total).
-- On a failed non-final attempt, the next attempt is scheduled with exponential
-  backoff: `15s`, `1m`, `5m`, `15m`, `1h` (the 1h delay is the cap for further
-  attempts).
-- `2xx` → `delivered`. Final failure → `failed` plus one admin-channel notice
-  (`⚠️ Webhook '<hook>' failed permanently after N attempts (event evt_...): <error>`).
-  Admin notices (including gate-failure and restart notices) are posted to
-  `ADMIN_CHANNEL_ID` when that variable is configured.
-- Gate decisions are not repeated in the outbox: a gate hook's inline outcome is
-  final (the outbox row is only an audit/attempt record).
-
-### Persistence and restart recovery
-
-- Pending and due deliveries survive restarts in SQLite (`webhook_outbox`).
-- On startup, `recover_interrupted_gates()` runs before the scheduler starts:
-  - rows left `delivering` (interrupted mid-send) are reset to `pending` and retried;
-  - rows left `gating` (a gate interrupted by a restart) are marked `failed` with
-    `last_error = "gate interrupted by restart"` and an admin-channel notice is
-    posted;
-  - `pending` rows resume on the next sweep.
-- Outbox rows store the rendered URL, method, headers and body. A hook's `secret`
-  and `timeout_seconds` are read from the current config at delivery time, and the
-  hook must still exist: if a row references a hook name no longer in the config, the
-  row is marked `failed` (`unknown webhook hook: <name>`) with no delivery. Avoid
-  removing or renaming hooks while deliveries are pending.
-- Delivery IDs (`dlv_<event id>_<hook name>`) are stable across retries and restarts,
-  enabling receiver-side idempotency. Delivery is at-least-once; do not rely on
-  strict ordering between different events.
-
-## Gate flow and response relay contract
-
-`onboarding.requested` is emitted by the onboarding service only when an invite is
-about to be minted: self-serve `/invite`, admin `/invite @user`, auto-invite on
-join, and `/guestpass` when no Jellyfin account exists (including replacing a
-pending guest-pass invite). It is **not** emitted for `/guestpass` on an existing
-Jellyfin account, `/link-existing`, or any other command.
+Gate flow:
 
 1. If no hook matches `onboarding.requested`, the event is not recorded and
    onboarding proceeds with no relay content.
 2. Otherwise the event is recorded. Matching **non-gate** hooks are enqueued to the
-   outbox for async delivery. Matching **gate** hooks run inline in config order.
-3. Each gate hook is POSTed (or its configured method) with its rendered payload and
-   the standard headers/signature.
+   outbox for async delivery. Matching **gate** hooks run inline in hook order.
+3. Each gate hook is sent with its rendered payload and the standard
+   headers/signature.
 4. On a `2xx` response the body is parsed for optional relay content (below).
 5. On final failure:
    - `gate_failure: block` (default): the admin channel is notified
@@ -288,7 +241,13 @@ Jellyfin account, `/link-existing`, or any other command.
 6. If one gate hook fails with `continue` and a later gate hook fails with `block`,
    onboarding is blocked.
 
-### Relay contract
+`onboarding.requested` is emitted only when an invite is about to be minted:
+self-serve `/invite`, admin `/invite @user`, auto-invite on join, and `/guestpass`
+when no Jellyfin account exists (including replacing a pending guest-pass invite).
+It is **not** emitted for `/guestpass` on an existing Jellyfin account,
+`/link-existing`, or any other command.
+
+### Response relay contract
 
 On a `2xx` gate response, usherr optionally parses a JSON object:
 
@@ -322,8 +281,8 @@ Rules and limits:
   in base64 plus JSON overhead); larger responses are truncated and likely fail JSON
   parsing (ignored with a warning).
 - Across multiple gate hooks for one onboarding, messages are joined with a blank
-  line and files are merged in hook/config order, still capped at 5 files and 7 MiB
-  decoded total across all of them; extras are ignored with a warning.
+  line and files are merged in hook order, still capped at 5 files and 7 MiB decoded
+  total across all of them; extras are ignored with a warning.
 - usherr never fetches URLs or executes anything from the response; relay content is
   only attached to the user's DM.
 
@@ -339,32 +298,71 @@ Rules and limits:
   error is reported to the invoker (and admin channel where applicable); relayed
   files are not stored.
 
+## Async hooks, retries, and the outbox
+
+Non-gate deliveries are enqueued in `webhook_outbox` in the same transaction that
+records the event, then delivered by the scheduler's outbox worker, which runs every
+poll interval (default 30 seconds):
+
+- The worker claims up to 50 due `pending` rows per sweep (`next_attempt_at` is null
+  or ≤ now), marks them `delivering`, and sends them sequentially (one drain at a
+  time, no duplicate claims).
+- Maximum attempts = `1 + retries` (default 5 retries → 6 attempts total).
+- On a failed non-final attempt, the next attempt is scheduled with exponential
+  backoff: `15s`, `1m`, `5m`, `15m`, `1h` (the 1h delay is the cap for further
+  attempts).
+- `2xx` → `delivered`. Final failure → `failed` plus one admin-channel notice
+  (`⚠️ Webhook '<hook>' failed permanently after N attempts (event evt_...): <error>`).
+- Gate decisions are not repeated in the outbox: a gate hook's inline outcome is
+  final (the outbox row is only an audit/attempt record).
+
+### Persistence and restart recovery
+
+- Pending, retried and due deliveries survive restarts in SQLite (`webhook_outbox`).
+- On startup, interrupted rows are recovered before the scheduler starts:
+  - rows left `delivering` (interrupted mid-send) are reset to `pending` and retried;
+  - rows left `gating` (a gate interrupted by a restart) are marked `failed` with
+    `last_error = "gate interrupted by restart"` and an admin-channel notice is
+    posted;
+  - `pending` rows resume on the next sweep.
+- Outbox rows store the URL and headers as unexpanded templates (sensitive header
+  values sealed when encryption is enabled), plus the rendered payload body.
+  `${ENV_VAR}` references are expanded only in memory at send time. A hook's signing
+  secret and timeout are read from the current hook record at delivery time, and the
+  hook must still exist: if a row references a hook name that no longer exists, the
+  row is marked `failed` (`unknown webhook hook: <name>`) with no delivery. Avoid
+  removing or renaming hooks while deliveries are pending.
+- Delivery IDs (`dlv_<event id>_<hook name>`) are stable across retries and restarts,
+  enabling receiver-side idempotency. Delivery is at-least-once; do not rely on
+  strict ordering between different events.
+
 ## n8n walkthrough (generic HTTP Request nodes)
 
 usherr does not talk to any VPN system; n8n does. The examples below describe node
-roles rather than exact UI labels, which vary between n8n versions.
+roles rather than exact UI labels, which vary between n8n versions or fork names.
 
 ### Onboarding (`onboarding.requested` gate → VPN profile in the invite DM)
 
-Hook config:
+Create a hook on `/webhooks`:
 
-```yaml
-- name: vpn-onboard
-  url: "${N8N_WEBHOOK_BASE}/webhook/usherr-onboard"
-  events: ["onboarding.requested"]
-  headers:
-    Authorization: "Bearer ${VPN_WEBHOOK_TOKEN}"
-  secret: "${VPN_WEBHOOK_SECRET}"
-  gate: true
-  gate_failure: block
-```
+| Field | Value |
+| --- | --- |
+| Name | `vpn-onboard` |
+| Events | `onboarding.requested` (or `*`) |
+| URL | `https://n8n.example.com/webhook/usherr-onboard` (or `${N8N_WEBHOOK_BASE}/webhook/usherr-onboard`) |
+| Method | `POST` |
+| Headers | `Authorization: Bearer ${VPN_WEBHOOK_TOKEN}` |
+| Signing secret | `${VPN_WEBHOOK_SECRET}` (or a literal secret, encrypted at rest) |
+| Gate | On |
+| Gate failure | `block` |
+| Payload template | Leave empty for the default envelope |
 
 Workflow:
 
 1. **Webhook node** — `POST` on path `usherr-onboard`, responding with a **Respond
    to Webhook** node (not the default immediate acknowledgement, because the gate
-   needs your JSON response). The gate has `timeout_seconds` (default 20s) and a 60s
-   retry budget, so keep provisioning fast.
+   needs your JSON response). The gate has a timeout (default 20s) and a 60s retry
+   budget, so keep provisioning fast.
 2. **Optional verification** — check the `Authorization` header and/or the
    `X-Usherr-Signature` HMAC over the exact raw body (the body bytes usherr sent).
    If your n8n version's Webhook node only exposes parsed JSON, compute the HMAC on
@@ -408,31 +406,27 @@ Workflow:
    provisioned from usherr's side.
 
 If you also want an audit copy of every onboarding attempt without gating, add a
-separate hook with `gate: false` on `onboarding.requested`; it is delivered
+separate hook with **Gate off** on `onboarding.requested`; it is delivered
 asynchronously from the outbox even when a gate blocks.
 
 ### Offboarding (kick, leave, role loss, suspension, guest-pass expiry)
 
-Hook config:
+Create a hook on `/webhooks`:
 
-```yaml
-- name: vpn-offboard
-  url: "${N8N_WEBHOOK_BASE}/webhook/usherr-offboard"
-  events:
-    - user.kicked
-    - member.left
-    - member.role_lost
-    - user.suspended
-    - user.guestpass.expired
-  headers:
-    Authorization: "Bearer ${VPN_WEBHOOK_TOKEN}"
-  secret: "${VPN_WEBHOOK_SECRET}"
-```
+| Field | Value |
+| --- | --- |
+| Name | `vpn-offboard` |
+| Events | `user.kicked`, `member.left`, `member.role_lost`, `user.suspended`, `user.guestpass.expired` |
+| URL | `https://n8n.example.com/webhook/usherr-offboard` (or `${N8N_WEBHOOK_BASE}/webhook/usherr-offboard`) |
+| Method | `POST` |
+| Headers | `Authorization: Bearer ${VPN_WEBHOOK_TOKEN}` |
+| Signing secret | `${VPN_WEBHOOK_SECRET}` |
+| Gate | Off |
 
-- `member.role_lost` only fires when `WATCH_ROLE_IDS` is configured. `member.left`
-  fires on member removal (leave/kick/ban as delivered by Discord) and
-  `user.kicked` fires from `/kick`, so a single `/kick` can produce both — make the
-  revocation idempotent.
+- `member.role_lost` only fires when watch roles are configured in Onboarding &
+  Lifecycle. `member.left` fires on member removal (leave/kick/ban as delivered by
+  Discord) and `user.kicked` fires from `/kick`, so a single `/kick` can produce
+  both — make the revocation idempotent.
 - Workflow: **Webhook node** → optional signature/bearer check → **Switch/IF node** on
   `body.type` (or a separate webhook path per event) → **HTTP Request node(s)**
   against your VPN/firewall API to delete the peer/config and firewall rules, using
@@ -450,15 +444,17 @@ Hook config:
 
 ## Security guidance
 
-- **Secrets stay in env refs:** store tokens and HMAC secrets in `.env` and reference
-  them as `${ENV_VAR}` in `url`, `headers`, or `secret`. Do not write literal secrets
-  into `webhooks.yaml`, and do not put secrets in `payload` (it is not env-expanded).
-- **Protect the data directory:** `/data/usherr.db` stores expanded webhook URLs,
-  headers and bodies in `webhook_outbox` (including resolved `Authorization` headers),
-  plus Discord IDs and account identifiers. `webhooks.yaml` and
-  `state.json.migrated` live there too. Restrict permissions on the data directory
-  (for example `chmod 700` on the host directory, owned by UID/GID 568) and treat
-  backups as sensitive. `/data` is not safe to publish or share.
+- **Secrets stay in environment references where possible:** store tokens and HMAC
+  secrets in `.env` and reference them as `${ENV_VAR}` in the URL, headers, or signing
+  secret. Alternatively store literal secrets in the hook; they are encrypted at rest
+  when encryption is enabled (see [Security & encryption](/docs/security)). Do not
+  put secrets in the payload template (it is not env-expanded).
+- **Protect the data directory:** `/data/usherr.db` stores webhook URLs, unexpanded
+  header templates (with sensitive values encrypted when encryption is enabled) and
+  bodies in `webhook_outbox`, plus Discord IDs and account identifiers. Restrict
+  permissions on the data directory (for example `chmod 700` on the host directory,
+  owned by UID/GID 568) and treat backups as sensitive. `/data` is not safe to
+  publish or share.
 - **No secret logging:** usherr does not log request headers, secrets, or request
   bodies. Delivery failures record the HTTP status and a short response snippet (up
   to 200 characters), and logs never include full response bodies. Avoid returning
@@ -466,10 +462,10 @@ Hook config:
 - **TLS verification is always on:** outbound requests verify TLS certificates and
   there is no option to disable it. Use `https://` endpoints for webhooks that carry
   tokens or VPN configs.
-- **Sign and verify:** set `secret` on hooks and verify `X-Usherr-Signature` with a
-  constant-time comparison over the exact raw body. For replay protection, deduplicate
-  on `X-Usherr-Delivery` / `X-Usherr-Event-Id` and optionally reject events whose
-  `created_at` is too old.
+- **Sign and verify:** set a signing secret on hooks and verify `X-Usherr-Signature`
+  with a constant-time comparison over the exact raw body. For replay protection,
+  deduplicate on `X-Usherr-Delivery` / `X-Usherr-Event-Id` and optionally reject
+  events whose `created_at` is too old.
 - **Idempotent receivers:** delivery is at-least-once with retries and restart
   recovery. Use `X-Usherr-Delivery` (stable across retries and restarts) as the
   idempotency key and avoid side effects that cannot be repeated.

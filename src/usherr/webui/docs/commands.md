@@ -10,13 +10,16 @@ per-command permissions in **Server Settings → Integrations**. `/invite` is op
 everyone by default; when the optional `user` target is supplied, usherr checks
 `manage_guild` (or `administrator`) in the handler and refuses others.
 
-If a command raises an unexpected error, usherr logs it, posts a notice to
-`ADMIN_CHANNEL_ID` (if configured), and replies with
+If a command raises an unexpected error, usherr logs it, posts a notice to the admin
+channel (if configured), and replies with
 `Something went wrong with /<command> — an admin has been notified.`
+
+Webhooks are configured in the Web UI on the `/webhooks` page; see
+[Webhooks & n8n recipes](/docs/webhooks).
 
 ## Duration syntax
 
-`/suspend` and `/guestpass` take a duration string parsed by `duration.parse_duration`:
+`/suspend` and `/guestpass` take a duration string:
 
 - Units: `w` (weeks), `d` (days), `h` (hours), `m` (minutes), case-insensitive.
 - Examples: `30m`, `12h`, `7d`, `2w`, `1d12h`.
@@ -24,8 +27,8 @@ If a command raises an unexpected error, usherr logs it, posts a notice to
   accumulate.
 - Minimum: **1 minute** (`0m` is rejected with "Duration must be at least 1
   minute.").
-- Maximum: **`MAX_DURATION_DAYS` days** (default 365), rejected with "Duration must
-  be at most N days."
+- Maximum: the configured **maximum duration** in days (default 365), rejected with
+  "Duration must be at most N days."
 - Empty, malformed, or unsupported input (including seconds or bare numbers) is
   rejected with examples: `Examples: 30m, 12h, 7d, 2w, 1d12h.`
 
@@ -42,26 +45,26 @@ Invalid durations are reported ephemerally and the command does nothing.
 | `blocklist` | — | Keyed by Discord user ID; orthogonal to `users` (a kicked user stays blocked until `/unblock`). |
 
 Every state change also records an event in the `events` table and emits it to
-matching outbound webhooks (see [WEBHOOKS.md](WEBHOOKS.md)).
+matching outbound webhooks.
 
 ## `/invite [user]`
 
 One command with two modes (Discord cannot register two `/invite` commands). Both
-modes run the `onboarding.requested` webhook gate (if webhooks are configured and a
-hook matches that event) **before** minting an invite; if a gate with
-`gate_failure: block` fails, no invite is created, the admin channel is notified, and
-the response is `Onboarding is temporarily unavailable — an admin has been notified.`
+modes run the `onboarding.requested` webhook gate (if a hook matches that event)
+**before** minting an invite; if a gate with `gate_failure: block` fails, no invite is
+created, the admin channel is notified, and the response is
+`Onboarding is temporarily unavailable — an admin has been notified.`
 
 ### No `user` — self-serve
 
 Who: any guild member, subject to:
 
-1. `SELF_SERVE` must not be false. When `SELF_SERVE=false`:
+1. Self-serve must not be disabled. When disabled:
    `Self-serve invites are disabled — ask an admin.`
-2. If `INVITES_CHANNEL_ID` is set, the command must be used in that channel:
+2. If an invite channel is configured, the command must be used in that channel:
    `Please use /invite in #<channel>.`
-3. If `ALLOWED_ROLE_IDS` is non-empty, the caller must have at least one listed
-   role: `You don't have the role required to request an invite.`
+3. If allowed roles are configured, the caller must have at least one listed role:
+   `You don't have the role required to request an invite.`
 4. The caller must not be on the blocklist:
    `You are blocklisted and cannot request an invite.`
 
@@ -100,7 +103,7 @@ Guards, checked before anything else:
 - Target is not in this server → `That user is not in this server.`
 - Target is blocklisted → `User is blocklisted; run /unblock first.`
 
-Admin mode bypasses `SELF_SERVE`, `INVITES_CHANNEL_ID`, and `ALLOWED_ROLE_IDS`.
+Admin mode bypasses the self-serve setting, invite channel and allowed roles.
 Otherwise it follows the same existing-record logic above (re-DM a pending link,
 handle used/mapped states, re-invite `expired` / `kicked` / `guestpass_expired`
 users). On a new invite, the admin channel is notified
@@ -108,9 +111,9 @@ users). On a new invite, the admin channel is notified
 `Invite sent to <name> via DM.` The `onboarding.requested` event carries `source:
 "admin"`.
 
-Events: `onboarding.requested` (when webhooks are enabled and a hook matches),
-`invite.created` (new invitation), `invite.redeemed` (when an already-used pending
-invitation is observed in the handler).
+Events: `onboarding.requested` (when a hook matches), `invite.created` (new
+invitation), `invite.redeemed` (when an already-used pending invitation is observed in
+the handler).
 
 ## `/link-existing member seerr_user`
 
@@ -126,11 +129,12 @@ without an invite.
 4. Writes the Questorr mapping (`POST /api/user-mappings`).
 5. Deletes any unused pending Wizarr invitation for the member (best effort; 404
    tolerated) and marks the invitation row `deleted`.
-6. Stores the user as `mapped`, `source: "manual"`, with `seerr_user_id`; hides the
-   invites channel (best effort); DMs the member the "all set" message; logs a line
-   to the admin channel; emits `user.mapped`.
-7. Reports the linked Seerr display name/id (and whether the invites channel was
-   hidden or could not be hidden) ephemerally.
+6. Stores the user as `mapped`, `source: "manual"`, with `seerr_user_id`; swaps the
+   onboarding role to the member role (see [Roles & channel access](/docs/roles-and-channels));
+   DMs the member the "all set" message; logs a line to the admin channel; emits
+   `user.mapped`.
+7. Reports the linked Seerr display name/id and whether the role swap succeeded
+   ephemerally.
 
 It does not create or look up a Jellyfin user and does not run the onboarding gate.
 
@@ -160,12 +164,12 @@ Ordered steps:
 3. **Jellyfin:** resolve the stored `jellyfin_user_id`, else look up the user by
    stored `jellyfin_username` or Discord username; delete with `DELETE /Users/{id}`.
    404 counts as "already gone"; no account found is recorded as skipped.
-4. **Seerr:** if `KICK_DELETE_SEERR` is true (default), delete the Seerr user
+4. **Seerr:** if Seerr deletion is enabled (default), delete the Seerr user
    (`DELETE /api/v1/user/{id}`), resolving by stored `seerr_user_id` or by looking up
    stored Jellyfin id, Jellyfin username, then Discord username via `GET /user/{id}`.
    404 counts as already gone. **This also removes the user's Seerr requests.**
-   If `KICK_DELETE_SEERR=false` the step is recorded as skipped and Seerr is left
-   untouched.
+   If Seerr deletion is disabled in settings, the step is recorded as skipped and
+   Seerr is left untouched.
 5. **Questorr:** delete the mapping for the Discord user ID
    (`DELETE /api/user-mappings/{discordUserId}`); 404 counts as already gone.
 6. **Wizarr user cleanup (best effort):** if a Wizarr numeric user id can be parsed
@@ -183,7 +187,7 @@ Ordered steps:
    `user.kicked` with `discord`, `reason`, and the per-step list
    (`{name, ok, detail}`).
 9. **Reporting:** no DM is sent to the kicked user. The per-step report is posted to
-   `ADMIN_CHANNEL_ID`; the invoking admin receives an ephemeral summary
+   the admin channel; the invoking admin receives an ephemeral summary
    (`Kick completed for <name>` or `Kick completed with issues for <name>`).
 
 Seerr lookup/deletion errors, Questorr errors, Jellyfin errors, and Discord failures
@@ -250,7 +254,7 @@ Events: `user.unsuspended`.
 ## `/guestpass member duration [reason]`
 
 Who: Manage Server (default). Grants temporary access for `duration`. The configured
-`GUESTPASS_EXPIRY_ACTION` (`disable` or `delete`) is snapshotted onto the guest pass
+guest-pass expiry action (`disable` or `delete`) is snapshotted onto the guest pass
 row when granted.
 
 Refusals checked first:
@@ -274,8 +278,8 @@ invite from any source):
    - label `guestpass:<user id> (<username>)`,
    - Wizarr `duration` = `ceil(days)` as a safety net,
    - link expiry = the smallest Wizarr option (`1`, `7`, `30` days) that is ≥ the
-     `ceil(days)` duration, else the configured `WIZARR_EXPIRES_DAYS` value (which
-     may be `null`); single-use is always enforced.
+     `ceil(days)` duration, else the configured invitation expiry value (which may be
+     no expiry); single-use is always enforced.
 3. DMs the invite link (with any gate-relayed message/files) explaining that the
    guest pass clock starts when the invite is redeemed. If the DM fails, the
    invitation is deleted and the invoker gets
@@ -329,9 +333,9 @@ account is resolvable (stored `jellyfin_user_id`, else lookup by stored
 
 Any invitation runs the same path: an active guest pass's `expires_at` is replaced
 with the new `now + duration` (extend or shorten) on the same row (never a second
-open row); the action snapshot updates to the current `GUESTPASS_EXPIRY_ACTION`.
-Scenario 1/2 still replaces the pending invitation; Scenario 3 still updates Wizarr
-expiry best-effort and reconciles access.
+open row); the action snapshot updates to the current expiry action. Scenario 1/2 still
+replaces the pending invitation; Scenario 3 still updates Wizarr expiry best-effort
+and reconciles access.
 
 ### Expiry
 
@@ -397,7 +401,7 @@ passes cannot fight each other.
 | `/guestpass` | `onboarding.requested` (gate, only when issuing an invite), `invite.created` (when issuing an invite), `user.guestpass.granted` (twice on pending redemption: once at grant with `expires_at: null`, once when activated; once when granting on an existing account) |
 | `/unblock` | `user.unblocked` (only when a blocklist row was actually removed) |
 
-Automatic events: `member.joined`, `member.left`, `member.role_lost` (when a
-`WATCH_ROLE_IDS` role is removed), `user.guestpass.granted` (on redemption),
+Automatic events: `member.joined`, `member.left`, `member.role_lost` (when a watched
+role is removed), `user.guestpass.granted` (on redemption),
 `user.guestpass.expired` (guest-pass expiry), `user.unsuspended` (suspension expiry),
 and the provisioning events `invite.redeemed` / `user.mapped` from the poll.
