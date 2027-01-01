@@ -47,6 +47,12 @@ compatible; v1.0.0-only env vars and `webhooks.yaml` were removed.
   when configuration is complete, instead of crashing on missing env vars.
 - Version is derived from a single source (`src/usherr/__init__.py`) via hatchling.
 
+### Credits
+
+- Huge thanks to **[@Gasi-Code](https://github.com/Gasi-Code)** for recommending the
+  generic outbound webhook feature — the idea behind usherr's VPN onboarding and
+  offboarding integrations.
+
 ### Upgrade notes
 
 Point at the new image, keep the `/data` dataset, optionally add
