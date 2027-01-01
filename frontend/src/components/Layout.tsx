@@ -89,7 +89,18 @@ export function Layout() {
       </a>
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`} aria-label="Main navigation">
         <div className="sidebar-brand">
-          <img src="/usherr-icon.png" alt="" className="brand-mark" aria-hidden="true" />
+          <img
+            src="/usherr-icon-white.png"
+            alt=""
+            className="brand-mark brand-mark-light"
+            aria-hidden="true"
+          />
+          <img
+            src="/usherr-icon.png"
+            alt=""
+            className="brand-mark brand-mark-dark"
+            aria-hidden="true"
+          />
           <div>
             <strong>usherr</strong>
             <span className="brand-sub">Media access, in order.</span>

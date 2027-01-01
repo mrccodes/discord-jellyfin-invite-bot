@@ -1,7 +1,7 @@
 # usherr
 
 <p align="center">
-  <img src="assets/usherr.png" alt="usherr icon" width="128" />
+  <img src="assets/usherr.svg" alt="usherr icon" width="128" />
 </p>
 
 usherr is a Discord bot that manages the full lifecycle of media-server access for a
