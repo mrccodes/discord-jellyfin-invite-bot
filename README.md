@@ -18,6 +18,22 @@ port **8701**. usherr itself contains no VPN provider integrations.
 > it may have bugs or security issues, so please look it over before running it on
 > your own server.
 
+## Prerequisites & integrations
+
+Have these running and reachable from the usherr container before finishing setup:
+
+| Integration | Status | What usherr uses it for |
+| --- | --- | --- |
+| [Discord](https://discord.com/developers/applications) | **Required** | Slash commands, member events, onboarding role swap, DMs |
+| [Jellyfin](https://github.com/jellyfin/jellyfin) | **Required** | Media accounts and access enable/disable (suspensions, guest passes) |
+| [Wizarr](https://github.com/wizarrrr/wizarr) | **Required** | Single-use invite links and Jellyfin account creation |
+| [Seerr](https://github.com/seerr-team/seerr) | **Required** | Request-account import and cleanup on `/kick` |
+| [Questorr](https://github.com/Jellyforge-Dev/Questorr) | **Required** | Discord ↔ Seerr user mapping |
+| [n8n](https://n8n.io/) / any HTTP webhook receiver | Optional | VPN onboarding/offboarding via generic outbound webhooks (no native VPN integrations) |
+
+All four media-stack integrations are required to complete the setup wizard; optional
+automation like WireGuard peer provisioning is configured on the `/webhooks` page.
+
 ## Quick start (Docker Compose / Dockge)
 
 Configuration lives in the Web UI; `.env` only holds a few bootstrap values. The
