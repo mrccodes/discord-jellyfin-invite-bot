@@ -37,7 +37,7 @@ Cloudflare Tunnel).
 
 This step summarizes your environment and encryption state:
 
-- **Encryption status.** If `USHURR_ENCRYPTION_KEY` is not set, you'll see a warning
+- **Encryption status.** If `USHERR_ENCRYPTION_KEY` is not set, you'll see a warning
   that secrets are stored in plaintext. The **Generate a 32-character key** helper
   displays a candidate key for you to paste into `.env` yourself; the app never
   stores it. After editing `.env`, restart the container so the new key is read. If

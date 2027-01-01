@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from ...config import ConfigError
 from ...settings_store import REQUIRED_SETTING_KEYS, SECRET_KEYS, SETTING_KEYS
-from ..auth import require_auth, require_csrf
+from ..auth import PERMISSION_SETUP_MANAGE, require_csrf, require_permission
 from ..schemas import SetupDraftRequest
 from . import config_store_of, get_runtime, validation_error_response
 
@@ -21,6 +21,8 @@ SETUP_COMPLETE_KEY = "webui.setup_complete"
 MAX_STEP = 8
 
 router = APIRouter(tags=["setup"])
+
+_dep_setup_manage = Depends(require_permission(PERMISSION_SETUP_MANAGE))
 
 
 def _is_empty(value: Any) -> bool:
@@ -90,7 +92,7 @@ def _saveable_values(values: dict[str, Any]) -> dict[str, Any]:
 @router.get("/setup/state")
 async def get_setup_state(
     request: Request,
-    _sid: str = Depends(require_auth),
+    _session: dict[str, Any] = _dep_setup_manage,
 ) -> dict[str, Any]:
     runtime = get_runtime(request)
     store = config_store_of(runtime)
@@ -140,6 +142,7 @@ async def get_setup_state(
 async def save_setup_draft(
     payload: SetupDraftRequest,
     request: Request,
+    _session: dict[str, Any] = _dep_setup_manage,
     _sid: str = Depends(require_csrf),
 ) -> Any:
     runtime = get_runtime(request)
@@ -183,6 +186,7 @@ async def save_setup_draft(
 @router.post("/setup/finish")
 async def finish_setup(
     request: Request,
+    _session: dict[str, Any] = _dep_setup_manage,
     _sid: str = Depends(require_csrf),
 ) -> Any:
     runtime = get_runtime(request)

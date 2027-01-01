@@ -948,7 +948,7 @@ export default function SetupPage() {
                       <div>
                         <strong>Encryption is off.</strong> Secrets are stored in plaintext unless
                         you provide a 32-character key via{" "}
-                        <code>USHURR_ENCRYPTION_KEY</code> in <code>.env</code>.
+                        <code>USHERR_ENCRYPTION_KEY</code> in <code>.env</code>.
                       </div>
                     </div>
                   )}
@@ -978,7 +978,7 @@ export default function SetupPage() {
                     <div className="key-candidate">
                       <p className="help-text">
                         Paste this into your <code>.env</code> as{" "}
-                        <code>USHURR_ENCRYPTION_KEY=…</code>, then restart the container. It is
+                        <code>USHERR_ENCRYPTION_KEY=…</code>, then restart the container. It is
                         never stored automatically and no default key is ever used.
                       </p>
                       <code data-testid="key-candidate">{keyCandidate}</code>

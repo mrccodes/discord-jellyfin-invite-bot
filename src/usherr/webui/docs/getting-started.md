@@ -48,7 +48,7 @@ Notes:
 - Keep `/data` on a local disk/dataset. SQLite WAL mode is unreliable on some network
   filesystems, and only one usherr instance should run at a time.
 - On TrueNAS SCALE 25.10 (Goldeye), set `DATA_PATH` to an **absolute host path** such
-  as `/mnt/tank/apps/usherr/data`. Dockge's working directory is the stack folder, so
+  as `/mnt/<pool>/usherr/data`. Dockge's working directory is the stack folder, so
   a relative `./data` can end up in the wrong place; TrueNAS **Install via YAML** does
   not accept `env_file:` and the **Custom App** wizard takes individual environment
   variables and a host-path → `/data` mount instead (see below).
@@ -72,55 +72,78 @@ writable before the stack starts.
 TrueNAS SCALE 25.10 (**Goldeye**) runs Docker stacks on ZFS and redesigned the
 **Datasets** and **Storage Dashboard** screens.
 
-1. **Create the dataset.** In **Storage → Datasets → Add Dataset**, create
-   `tank/apps/usherr/data` and choose the **Apps** dataset preset (recommended). The
-   **Apps** preset creates an NFSv4 ACL (Passthrough) with an ACE granting **modify
-   control to group 568 (Apps)**; **Generic** creates POSIX Unix permissions (755).
-   TrueNAS recommends separate datasets for application data; the hidden `ix-apps`
-   dataset is internal Docker storage — do not modify or share it. Keep `/data` on
-   local ZFS, not an SMB/NFS share — SQLite WAL mode is unreliable on network
-   filesystems.
-2. **Set ownership.** TrueNAS SCALE's built-in `apps` user/group is **UID/GID 568**,
-   which matches `user: "568:568"` in `compose.yaml`. Select the dataset →
-   **Permissions** widget → **Edit** (opens the ACL Editor for NFSv4 or the Unix
-   Permissions Editor for POSIX). Set Owner and Owner Group to `apps` (568) with
-   **Apply Owner** / **Apply Group** (apply recursively). On an **Apps** preset
-   dataset, group 568 already has a Modify ACE.
-3. **Install via YAML (recommended).** In **Apps → Discover**, open the three-dot
-   menu next to **Custom App** → **Install via YAML**. Enter a name that is lowercase
-   alphanumeric and starts with a letter (hyphens allowed inside), then paste Compose
-   YAML starting with `services:` or `name:`. Use the ready-to-paste snippet in the
-   repository `README.md`: `user: "568:568"`, `ports: ["8701:8701"]`, `environment:`
-   with `WEB_UI_PORT: "8701"`, `DATA_DIR: /data` and optionally
-   `USHURR_ENCRYPTION_KEY`, and `volumes: ["/mnt/tank/apps/usherr/data:/data"]`.
-   `env_file:` cannot be used — put bootstrap variables inline under `environment:`.
-   TrueNAS validates basic YAML syntax but **not** host paths or ports; a wrong
-   `/mnt/...` path silently creates an empty folder.
-4. **Shell alternative.** From **System Settings → Shell** (or SSH):
+> **How TrueNAS paths map:** pools in **Storage → Datasets** (e.g. `storage` or
+> `nvme-1`) live at `/mnt/<pool>/`. Creating a dataset named `usherr` under pool
+> `storage` gives `/mnt/storage/usherr`; its `data` folder is
+> `/mnt/storage/usherr/data`, which is mounted at `/data` in the container. Replace
+> `<pool>` with your actual pool name.
+>
+> **Recommended: use a dedicated dataset.** Create a dedicated dataset for usherr's
+> data on any local pool, then mount it at `/data`:
+>
+> ```yaml
+> volumes:
+>   - /mnt/<pool>/usherr/data:/data
+> ```
+>
+> Replace `<pool>` with your pool name. The
+> container runs as UID/GID 568 (`apps`), so that user needs write access to the
+> dataset. Keep `/data` on **local ZFS**, never on an SMB/NFS share — SQLite WAL mode
+> is unreliable on network filesystems.
+
+1. **Create the `/usherr` dataset.** In **Storage → Datasets → Add Dataset**, create
+   a dataset named `usherr` on any local pool and choose the **Apps** dataset preset
+   (recommended). The **Apps** preset creates an NFSv4 ACL (Passthrough) with an ACE
+   granting **modify control to group 568 (Apps)**; **Generic** creates POSIX Unix
+   permissions (755). You do **not** need a separate `/data` dataset — just a `data`
+   directory inside `/usherr` (create it in step 2), or make `data` a child dataset
+   if you want independent snapshots. The hidden `ix-apps` dataset is internal Docker
+   storage — do not modify or share it.
+2. **Set ownership on `/usherr` (covering `/data`).** TrueNAS SCALE's built-in `apps`
+   user/group is **UID/GID 568**, matching `user: "568:568"` in `compose.yaml`.
+   Select the `/usherr` dataset → **Permissions** widget → **Edit** (the ACL Editor for
+   NFSv4 or Unix Permissions Editor for POSIX), set Owner and Owner Group to `apps`
+   (568) with **Apply Owner** / **Apply Group** recursively. On an **Apps** preset
+   dataset, group 568 already has a Modify ACE. Then from **System Settings → Shell**
+   (or SSH), create the `data` directory and apply ownership to the whole dataset:
 
    ```bash
-   DATASET=/mnt/tank/apps/usherr/data
-   mkdir -p "$DATASET"
-   chown -R 568:568 "$DATASET"
-   chmod 700 "$DATASET"
-   getfacl "$DATASET"
+   ROOT=/mnt/<pool>/usherr
+   mkdir -p "$ROOT/data"
+   chown -R 568:568 "$ROOT"
+   chmod 700 "$ROOT"
+   getfacl "$ROOT"
    ```
 
    On an **Apps (NFSv4)** dataset, inherited ACL entries can override `chown`/`chmod`,
    so prefer the Permissions UI ACL Editor or strip ACLs in the UI before running
    `chown`. `setfacl -b` is for POSIX/Generic datasets only, not NFSv4. The directory
    must exist and be writable before starting the stack.
-5. **Custom App wizard.** **Apps → Discover → Custom App**: use image
+3. **Install via YAML (recommended).** In **Apps → Discover**, open the three-dot
+   menu next to **Custom App** → **Install via YAML**. Enter a name that is lowercase
+   alphanumeric and starts with a letter (hyphens allowed inside), then paste Compose
+   YAML starting with `services:` or `name:`. Use the ready-to-paste snippet in the
+   repository `README.md`: `user: "568:568"`, `ports: ["8701:8701"]`, `environment:`
+   with `WEB_UI_PORT: "8701"`, `DATA_DIR: /data` and optionally
+   `USHERR_ENCRYPTION_KEY`, and `volumes: ["/mnt/<pool>/usherr/data:/data"]`.
+   `env_file:` cannot be used — put bootstrap variables inline under `environment:`.
+   TrueNAS validates basic YAML syntax but **not** host paths or ports; a wrong
+   `/mnt/...` path silently creates an empty folder.
+4. **Custom App wizard.** **Apps → Discover → Custom App**: use image
    `ghcr.io/mrccodes/usherr:latest`, Run As user `568` / group `568`, **Storage
-   Configuration** → **Host Path** `/mnt/tank/apps/usherr/data` mounted to `/data`
-   with **Enable ACL** adding ACE entries for UID/GID 568 (TrueNAS notes that mounting
-   a host path does not automatically set permissions), port `8701`, and individual
-   environment variables `WEB_UI_PORT=8701`, `DATA_DIR=/data` and optionally
-   `USHURR_ENCRYPTION_KEY`.
-6. **Dockge.** Still works if installed: paste `compose.yaml` and `.env` and set
-   `DATA_PATH=/mnt/tank/apps/usherr/data` (an **absolute host path**). Dockge's
-   working directory is the stack folder, so relative `./data` can end up in the
-   wrong place.
+   Configuration** → **Host Path** `/mnt/<pool>/usherr/data` mounted to `/data`
+   with **Enable ACL** adding ACE entries for UID/GID 568 (mounting a host path does
+   not automatically set permissions), port `8701`, and individual environment
+   variables `WEB_UI_PORT=8701`, `DATA_DIR=/data` and optionally
+   `USHERR_ENCRYPTION_KEY`.
+5. **Dockge.** Still works if installed: paste `compose.yaml` and `.env`.
+   `compose.yaml` keeps `- ${DATA_PATH:-./data}:/data` and `user: "568:568"`
+   (matching TrueNAS SCALE's `apps` user/group). In `.env`, set `DATA_PATH` to an
+   **absolute host path** pointing at your `data` directory, for example
+   `DATA_PATH=/mnt/<pool>/usherr/data`. `DATA_PATH` is Compose-only — usherr itself
+   does not read it — and must be absolute so Dockge mounts the dataset at `/data`
+   rather than a folder inside the stack directory (its working directory is the stack
+   folder, so the relative default `./data` would end up in the wrong place).
 
 The TrueNAS GUI uses ports 80/443, so `8701` is normally free; some media stacks use
 `8701` as an alternative qBittorrent Web UI port. If it is taken, set `WEB_UI_PORT`
@@ -135,7 +158,7 @@ there; everything else is entered in the wizard and stored in the database:
 ```dotenv
 WEB_UI_PORT=8701
 # Optional — see step 3
-USHURR_ENCRYPTION_KEY=
+USHERR_ENCRYPTION_KEY=
 DATA_PATH=./data
 ```
 
@@ -143,7 +166,7 @@ DATA_PATH=./data
 
 Secrets are encrypted at rest only when you supply your own key:
 
-- `USHURR_ENCRYPTION_KEY` must be **exactly 32 characters** from the base64 alphabet
+- `USHERR_ENCRYPTION_KEY` must be **exactly 32 characters** from the base64 alphabet
   (`A-Za-z0-9+/=` or URL-safe `-_`).
 - There is **no default key and no key file**. The app never ships, auto-generates or
   silently uses a key.
@@ -153,7 +176,7 @@ Secrets are encrypted at rest only when you supply your own key:
 - You can also generate one locally, for example with `openssl rand -base64 24`
   (produces 32 base64 characters).
 
-Without `USHURR_ENCRYPTION_KEY`, secrets are stored in plaintext and the UI shows a
+Without `USHERR_ENCRYPTION_KEY`, secrets are stored in plaintext and the UI shows a
 prominent warning with instructions. If you add the key later, the Security page
 offers **Enable / Apply encryption** to encrypt existing plaintext secrets in one
 click. Keep the key safe with your backups: secrets encrypted with it can only be
@@ -174,10 +197,19 @@ http://<host>:8701
 
 (or whichever port you set in `WEB_UI_PORT`).
 
-The Web UI comes up even with an empty `.env` and an empty `/data` directory. Walk
-through the 8-step [Setup walkthrough](/docs/setup-walkthrough) and click
-**Finish Setup & Start Bot**. From then on, saving Discord-affecting settings from
-the UI gracefully restarts the Discord bot in-process.
+The Web UI comes up even with an empty `.env` and an empty `/data` directory.
+
+On a fresh install there are no Web UI users and no default credentials. The first
+page is **Create admin account**: choose a username and a password of at least 12
+characters (twice), and you are signed in as the administrator. Then walk through the
+8-step [Setup walkthrough](/docs/setup-walkthrough) and click **Finish Setup & Start
+Bot**. From then on, saving Discord-affecting settings from the UI gracefully
+restarts the Discord bot in-process.
+
+You can add restricted accounts with permission checkboxes or the **Read-only** /
+**Operator** / **Custom** presets on [Users](/users). See
+[Authentication & users](/docs/authentication) for sessions, sign out, CSRF and
+permissions.
 
 Optional validation without starting the bot:
 
@@ -198,10 +230,10 @@ webhooks, prints every problem it finds, and exits `1` on error (or prints
   test webhook deliveries run as background jobs (`POST /api/jobs` followed by
   polling `GET /api/jobs/{id}`). No HTTP request blocks on an external service
   timeout, so a reverse proxy cannot time out the wizard.
-- **Long-lived session.** The session is a signed HttpOnly cookie with a **30-day
-  sliding expiry** and **no idle timeout**, refreshed on every request. An optional
-  UI passcode can be enabled later under Security and is never forced during first
-  setup.
+- **Long-lived session.** Sessions are database-backed HttpOnly cookies tied to a
+  Web UI user account, with a **30-day sliding expiry** and **no idle timeout**,
+  refreshed on every request. Signing out revokes the session immediately. See
+  [Authentication & users](/docs/authentication).
 
 ## Files in `/data`
 

@@ -2,20 +2,56 @@ import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 
 import { api } from "../api/client";
-import type { SystemStatus } from "../api/types";
+import type { Permission, SystemStatus } from "../api/types";
 import { useSession } from "../state/SessionContext";
+import { errorToMessage } from "../utils/format";
+import { useToast } from "./ToastProvider";
 
-const NAV_ITEMS = [
-  { to: "/setup", label: "Setup", icon: "🚀", end: false },
-  { to: "/", label: "Dashboard", icon: "📊", end: true },
-  { to: "/discord", label: "Discord", icon: "🎮", end: false },
-  { to: "/media", label: "Media Stack", icon: "🎬", end: false },
-  { to: "/lifecycle", label: "Onboarding & Lifecycle", icon: "♻️", end: false },
-  { to: "/webhooks", label: "Webhooks", icon: "🔗", end: false },
-  { to: "/security", label: "Security", icon: "🔐", end: false },
+interface NavItem {
+  to: string;
+  label: string;
+  icon: string;
+  end: boolean;
+  requireAny?: Permission[];
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { to: "/setup", label: "Setup", icon: "🚀", end: false, requireAny: ["setup:manage"] },
+  { to: "/", label: "Dashboard", icon: "📊", end: true, requireAny: ["settings:read"] },
+  { to: "/discord", label: "Discord", icon: "🎮", end: false, requireAny: ["settings:read"] },
+  {
+    to: "/media",
+    label: "Media Stack",
+    icon: "🎬",
+    end: false,
+    requireAny: ["settings:read"],
+  },
+  {
+    to: "/lifecycle",
+    label: "Onboarding & Lifecycle",
+    icon: "♻️",
+    end: false,
+    requireAny: ["settings:read"],
+  },
+  {
+    to: "/webhooks",
+    label: "Webhooks",
+    icon: "🔗",
+    end: false,
+    requireAny: ["webhooks:read", "webhooks:write"],
+  },
+  {
+    to: "/security",
+    label: "Security",
+    icon: "🔐",
+    end: false,
+    requireAny: ["settings:read", "security:reveal", "security:manage"],
+  },
+  { to: "/users", label: "Users", icon: "👤", end: false, requireAny: ["users:manage"] },
+  { to: "/account", label: "My account", icon: "🔑", end: false },
   { to: "/docs", label: "Documentation", icon: "📚", end: false },
   { to: "/translate", label: "Translate", icon: "🌐", end: true },
-  { to: "/advanced", label: "Advanced", icon: "⚙️", end: false },
+  { to: "/advanced", label: "Advanced", icon: "⚙️", end: false, requireAny: ["settings:read"] },
 ];
 
 function encryptionLabel(status: SystemStatus | null): string {
@@ -37,8 +73,17 @@ function encryptionOn(status: SystemStatus | null): boolean {
   return status.encryption === "enabled";
 }
 
+function canSeeNav(item: NavItem, session: ReturnType<typeof useSession>["session"]): boolean {
+  if (!item.requireAny || item.requireAny.length === 0) return true;
+  const user = session?.user;
+  if (!user) return false;
+  if (user.is_admin) return true;
+  return item.requireAny.some((permission) => user.permissions.includes(permission));
+}
+
 export function Layout() {
-  const { session, error, refresh, logout } = useSession();
+  const { session, error, refresh } = useSession();
+  const { pushToast } = useToast();
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
@@ -73,6 +118,16 @@ export function Layout() {
     };
   }, []);
 
+  const signOut = async () => {
+    try {
+      await api.logout();
+    } catch (caught) {
+      pushToast(errorToMessage(caught), "error");
+    }
+    await refresh();
+  };
+
+  const visibleNavItems = NAV_ITEMS.filter((item) => canSeeNav(item, session));
   const setupComplete = Boolean(session?.setup_complete ?? status?.setup_complete);
   const port = status?.web_ui_port ?? 8701;
   const botRunning = Boolean(status?.bot_running);
@@ -107,7 +162,7 @@ export function Layout() {
           </div>
         </div>
         <nav className="sidebar-nav">
-          {NAV_ITEMS.map((item) => (
+          {visibleNavItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -121,9 +176,18 @@ export function Layout() {
           ))}
         </nav>
         <div className="sidebar-footer">
+          {session?.user && (
+            <span className="user-hint">
+              Signed in as <strong>{session.user.username}</strong>
+            </span>
+          )}
           <span className="port-hint">Default port 8701</span>
           {session?.authenticated && (
-            <button type="button" className="btn btn-ghost btn-small" onClick={() => void logout()}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-small"
+              onClick={() => void signOut()}
+            >
               Sign out
             </button>
           )}

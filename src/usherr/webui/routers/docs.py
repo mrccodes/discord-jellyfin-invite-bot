@@ -26,6 +26,7 @@ _SECTION_BY_SLUG: dict[str, str] = {
     "lifecycle": "Reference",
     "roles-and-channels": "Reference",
     "webhooks": "Reference",
+    "authentication": "Guides",
     "security": "Guides",
     "troubleshooting": "Guides",
 }

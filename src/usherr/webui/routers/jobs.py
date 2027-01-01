@@ -6,12 +6,43 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from ..auth import require_auth, require_csrf
+from ..auth import (
+    PERMISSION_SECURITY_MANAGE,
+    PERMISSION_SETTINGS_READ,
+    PERMISSION_SETTINGS_WRITE,
+    PERMISSION_WEBHOOKS_READ,
+    PERMISSION_WEBHOOKS_WRITE,
+    has_permission,
+    require_auth,
+    require_csrf,
+)
 from ..jobs import JOB_KINDS
 from ..schemas import JobCreateRequest
 from . import get_runtime
 
 router = APIRouter(tags=["jobs"])
+
+
+async def _require_job_reader(request: Request) -> dict[str, Any]:
+    session = await require_auth(request)
+    user = session["user"]
+    if not (
+        has_permission(user, PERMISSION_SETTINGS_READ)
+        or has_permission(user, PERMISSION_WEBHOOKS_READ)
+    ):
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    return session
+
+
+_dep_jobs_read = Depends(_require_job_reader)
+
+
+def _permission_for_job(kind: str) -> str:
+    if kind == "apply_encryption":
+        return PERMISSION_SECURITY_MANAGE
+    if kind == "test_webhook":
+        return PERMISSION_WEBHOOKS_WRITE
+    return PERMISSION_SETTINGS_WRITE
 
 
 @router.post("/jobs")
@@ -20,9 +51,13 @@ async def create_job(
     request: Request,
     _sid: str = Depends(require_csrf),
 ) -> dict[str, Any]:
+    session = await require_auth(request)
     runtime = get_runtime(request)
     if payload.kind not in JOB_KINDS:
         raise HTTPException(status_code=422, detail=f"unknown job kind: {payload.kind}")
+    required = _permission_for_job(payload.kind)
+    if not has_permission(session["user"], required):
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
     job_id = await runtime.jobs.submit(payload.kind, payload.target)
     return {"id": job_id}
 
@@ -30,7 +65,7 @@ async def create_job(
 @router.get("/jobs")
 async def list_jobs(
     request: Request,
-    _sid: str = Depends(require_auth),
+    _session: dict[str, Any] = _dep_jobs_read,
 ) -> list[dict[str, Any]]:
     runtime = get_runtime(request)
     return list(runtime.jobs.list_jobs())
@@ -40,7 +75,7 @@ async def list_jobs(
 async def get_job(
     job_id: str,
     request: Request,
-    _sid: str = Depends(require_auth),
+    _session: dict[str, Any] = _dep_jobs_read,
 ) -> dict[str, Any]:
     runtime = get_runtime(request)
     job: dict[str, Any] | None = runtime.jobs.get(job_id)

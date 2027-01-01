@@ -22,6 +22,9 @@ live in the app. Only a few bootstrap variables belong in `.env` (see
 - [Getting started](/docs/getting-started) — Dockge/Compose quick start, data
   directory ownership, the optional encryption key, and how the Web UI boots before
   the bot.
+- [Authentication & users](/docs/authentication) — first-run admin creation, 30-day
+  sliding sessions, CSRF, sign out, and creating restricted users with permission
+  checkboxes and presets on [Users](/users).
 - [Setup walkthrough](/docs/setup-walkthrough) — every field in the 8-step wizard,
   where to find each key and ID, and what Test Connection checks.
 - [Roles & channel access](/docs/roles-and-channels) — the role swap model
@@ -55,6 +58,9 @@ live in the app. Only a few bootstrap variables belong in `.env` (see
 - **Web UI on port 8701.** An 8-step setup wizard, grouped settings, live connection
   tests, the `/webhooks` manager and these docs. The bot starts and restarts
   in-process once configuration is complete.
+- **Real user accounts and permissions.** Create the first admin on first run, then
+  add restricted users with permission checkboxes and presets on `/users`. Sessions
+  slide for 30 days with no idle timeout, and Sign out revokes the session.
 - **Role-based channel access.** Members get an onboarding role on join and are
   swapped to a member role after mapping, replacing per-member channel overwrites.
   Installs from the original bot keep their `HIDE_INVITE_CHANNEL` behavior until you
@@ -62,4 +68,4 @@ live in the app. Only a few bootstrap variables belong in `.env` (see
 - **Webhooks in the database.** Manage hooks on `/webhooks`, with an enabled toggle,
   delivery history and retry.
 - **Optional encryption at rest.** Supply your own 32-character key in
-  `USHURR_ENCRYPTION_KEY`; there is no default key and no key file.
+  `USHERR_ENCRYPTION_KEY`; there is no default key and no key file.

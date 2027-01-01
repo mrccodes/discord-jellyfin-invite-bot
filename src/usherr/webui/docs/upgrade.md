@@ -9,30 +9,38 @@ lifecycle commands and webhooks, and replaces per-member channel hiding with rol
 
 1. **Back up `/data` and `.env`.** The volume holds `state.json` (and `usherr.db` once
    v2 starts).
-2. Keep the same `/data` volume and host data directory.
+2. Keep the same `/data` volume and host data directory. On **TrueNAS SCALE 25.10
+   (Goldeye)**, keep the same dedicated dataset and the same `DATA_PATH` — for example
+   `/mnt/<pool>/usherr/data` or `/mnt/<pool>/usherr/data` — so the existing
+   `usherr.db` and imported `state.json` are reused.
 3. Replace `compose.yaml` with the v2 stack — note the new `ports:` entry for the Web UI
    (default `8701`), and the unchanged `user: "568:568"`, `env_file: .env` and
    `${DATA_PATH:-./data}:/data` volume. Remove the old `/app/bot.py` bind mount.
-4. Optional: add `USHURR_ENCRYPTION_KEY` (exactly 32 base64-alphabet characters) to
+   `DATA_PATH` is Compose-only (usherr itself does not read it) and on Dockge/TrueNAS
+   must be an absolute host path to your dedicated dataset.
+4. Optional: add `USHERR_ENCRYPTION_KEY` (exactly 32 base64-alphabet characters) to
    `.env` before first start. There is no default key and no key file; without it,
    secrets are stored in plaintext and the UI shows a warning. You can add it later and
    encrypt existing secrets with one click.
 
    ```dotenv
    WEB_UI_PORT=8701
-   USHURR_ENCRYPTION_KEY=
+   USHERR_ENCRYPTION_KEY=
    ```
 
 5. If the published container image path moved from
    `ghcr.io/mrccodes/discord-invite-bot` to `ghcr.io/mrccodes/usherr`, update `image:`
    in your stack. Renaming the GitHub repository and publishing the new GHCR package
    path are **manual** maintainer/operator actions.
-6. On **TrueNAS SCALE 25.10 (Goldeye)**, keep the same ZFS dataset (and the same
-   `DATA_PATH`) across the upgrade and stop the container before snapshotting or
-   upgrading so `usherr.db` is in a consistent SQLite WAL state. 25.10's automatic
-   apps pool migration moves `ix-apps` (internal Docker storage), not your separate
-   data dataset; re-check the host path after a pool migration. ZFS snapshots are
-   secret-bearing — back up `USHURR_ENCRYPTION_KEY` separately from the dataset.
+6. On **TrueNAS SCALE 25.10 (Goldeye)**, keep the same dedicated dataset (for example
+   `/mnt/<pool>/usherr/data` or `/mnt/<pool>/usherr/data`) and the same
+   `DATA_PATH` across the upgrade, and stop the container before snapshotting or
+   upgrading so `usherr.db` is in a consistent SQLite WAL state. The container runs
+   as UID/GID 568 (`apps`), so keep that user's write access on the dataset. 25.10's
+   automatic apps pool migration moves `ix-apps` (internal Docker storage), not your
+   separate data dataset; re-check the host path after a pool migration. ZFS
+   snapshots are secret-bearing — back up `USHERR_ENCRYPTION_KEY` separately from the
+   dataset.
 
 ## What happens on first start
 
@@ -98,7 +106,7 @@ permissions).
 
 ## Encryption is opt-in
 
-- Without `USHURR_ENCRYPTION_KEY`, secrets are stored in plaintext in the database and
+- Without `USHERR_ENCRYPTION_KEY`, secrets are stored in plaintext in the database and
   the UI warns.
 - With a 32-character key in `.env`, restart the container and use **Enable / Apply
   encryption** (Security or Welcome & Security step) to encrypt existing plaintext
@@ -123,8 +131,9 @@ permissions).
 
 1. Back up `/data` and `.env`.
 2. Update `compose.yaml` (add `ports`, keep `user`, `.env`, `/data`; remove the
-   `bot.py` bind mount) and the image reference if it changed.
-3. Optionally set `USHURR_ENCRYPTION_KEY` (32 base64-alphabet characters) in `.env`.
+   `bot.py` bind mount) and the image reference if it changed. Keep the same
+   `DATA_PATH` / dedicated dataset on TrueNAS SCALE 25.10 (Goldeye).
+3. Optionally set `USHERR_ENCRYPTION_KEY` (32 base64-alphabet characters) in `.env`.
 4. Start the stack and open `http://<host>:8701`.
 5. Review pre-filled settings; set a member role and Discord channel permissions.
 6. Click **Finish Setup & Start Bot**, then walk through `/webhooks` and `/docs` to

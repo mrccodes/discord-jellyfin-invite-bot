@@ -1,0 +1,283 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it, vi } from "vitest";
+
+import UsersPage from "../pages/UsersPage";
+import { mockFetch, type MockRequest } from "./fetchMock";
+
+const ADMIN = {
+  id: 1,
+  username: "admin",
+  is_admin: true,
+  permissions: [
+    "settings:read",
+    "settings:write",
+    "webhooks:read",
+    "webhooks:write",
+    "security:reveal",
+    "security:manage",
+    "users:manage",
+    "setup:manage",
+  ],
+  disabled: false,
+  created_at: "2026-01-01T00:00:00+00:00",
+  last_login_at: "2026-01-02T03:04:05+00:00",
+};
+
+const VIEWER = {
+  id: 2,
+  username: "viewer",
+  is_admin: false,
+  permissions: ["settings:read", "webhooks:read"],
+  disabled: false,
+  created_at: "2026-01-01T00:00:00+00:00",
+  last_login_at: null,
+};
+
+function renderUsers() {
+  return render(
+    <MemoryRouter>
+      <UsersPage />
+    </MemoryRouter>,
+  );
+}
+
+function usersHandler(
+  overrides: {
+    onPost?: (body: Record<string, unknown>) => { status?: number; body?: unknown };
+    onPut?: (id: string, body: Record<string, unknown>) => { status?: number; body?: unknown };
+    onDelete?: (id: string) => { status?: number; body?: unknown };
+    onPassword?: (body: Record<string, unknown>) => { status?: number; body?: unknown };
+  } = {},
+) {
+  return (request: MockRequest) => {
+    if (request.method === "GET" && request.path === "/api/users") {
+      return { body: [ADMIN, VIEWER] };
+    }
+    if (request.method === "POST" && request.path === "/api/users") {
+      const body = (request.body || {}) as Record<string, unknown>;
+      if (overrides.onPost) return overrides.onPost(body);
+      return { status: 201, body: { ...VIEWER, id: 3, username: body.username } };
+    }
+    if (request.method === "PUT" && request.path.startsWith("/api/users/")) {
+      const id = request.path.split("/").pop() || "";
+      const body = (request.body || {}) as Record<string, unknown>;
+      if (overrides.onPut) return overrides.onPut(id, body);
+      return { body: { ...VIEWER, id: Number(id), ...body } };
+    }
+    if (request.method === "DELETE" && request.path.startsWith("/api/users/")) {
+      const id = request.path.split("/").pop() || "";
+      if (overrides.onDelete) return overrides.onDelete(id);
+      return { body: { ok: true, id: Number(id) } };
+    }
+    if (request.method === "POST" && request.path === "/api/auth/password") {
+      const body = (request.body || {}) as Record<string, unknown>;
+      if (overrides.onPassword) return overrides.onPassword(body);
+      return { body: { ok: true } };
+    }
+    return undefined;
+  };
+}
+
+describe("Users page", () => {
+  it("lists users, protects the last admin and supports presets plus permission checkboxes", async () => {
+    const { calls } = mockFetch(usersHandler());
+    renderUsers();
+
+    expect(await screen.findByText("viewer")).toBeInTheDocument();
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("Admin")).toBeInTheDocument();
+    expect(within(table).getByText("Restricted")).toBeInTheDocument();
+    expect(within(table).getByText("Never")).toBeInTheDocument();
+
+    const adminRow = within(table).getByText("admin").closest("tr")!;
+    expect(within(adminRow).getByRole("button", { name: "Delete" })).toBeDisabled();
+
+    const addSection = screen.getByRole("region", { name: "Add user" });
+    const readOnly = within(addSection).getByRole("button", { name: "Read-only" });
+    const operator = within(addSection).getByRole("button", { name: "Operator" });
+    const custom = within(addSection).getByRole("button", { name: "Custom" });
+    expect(readOnly).toHaveAttribute("aria-pressed", "true");
+
+    const readPerm = within(addSection).getByLabelText(/View settings/);
+    const writePerm = within(addSection).getByLabelText(/Edit settings/);
+    const hookWrite = within(addSection).getByLabelText(/Manage webhooks/);
+    expect(readPerm).toBeChecked();
+    expect(writePerm).not.toBeChecked();
+    expect(hookWrite).not.toBeChecked();
+
+    fireEvent.click(operator);
+    expect(operator).toHaveAttribute("aria-pressed", "true");
+    expect(readPerm).toBeChecked();
+    expect(writePerm).toBeChecked();
+    expect(hookWrite).toBeChecked();
+
+    fireEvent.click(readOnly);
+    expect(writePerm).not.toBeChecked();
+    expect(hookWrite).not.toBeChecked();
+
+    fireEvent.click(custom);
+    expect(custom).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(writePerm);
+    expect(writePerm).toBeChecked();
+
+    fireEvent.change(within(addSection).getByLabelText("Username"), {
+      target: { value: "newuser" },
+    });
+    fireEvent.change(within(addSection).getByLabelText("Password"), {
+      target: { value: "short" },
+    });
+    fireEvent.click(within(addSection).getByRole("button", { name: "Add user" }));
+    expect(await within(addSection).findByRole("alert")).toHaveTextContent(
+      "at least 12 characters",
+    );
+    expect(calls.some((call) => call.method === "POST" && call.path === "/api/users")).toBe(
+      false,
+    );
+
+    fireEvent.change(within(addSection).getByLabelText("Password"), {
+      target: { value: "long-enough-password" },
+    });
+    fireEvent.click(within(addSection).getByRole("button", { name: "Add user" }));
+
+    await waitFor(() => {
+      const post = calls.find(
+        (call) => call.method === "POST" && call.path === "/api/users",
+      );
+      expect(post).toBeDefined();
+      expect(post?.headers["x-csrf-token"]).toBeUndefined();
+      expect(post?.body).toMatchObject({
+        username: "newuser",
+        password: "long-enough-password",
+        preset: "custom",
+      });
+      expect((post?.body as { permissions?: string[] }).permissions).toEqual(
+        expect.arrayContaining(["settings:read", "settings:write", "webhooks:read"]),
+      );
+    });
+  });
+
+  it("edits permissions, disabled state and password, and deletes with confirmation", async () => {
+    const { calls } = mockFetch(usersHandler());
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderUsers();
+
+    const table = await screen.findByRole("table");
+    const viewerRow = within(table).getByText("viewer").closest("tr")!;
+    fireEvent.click(within(viewerRow).getByRole("button", { name: "Edit" }));
+
+    const editHeading = await within(table).findByRole("heading", {
+      name: "Edit viewer",
+    });
+    const editPanel = editHeading.closest(".user-edit-panel") as HTMLElement;
+    const editScope = within(editPanel);
+    const settingsRead = editScope.getByLabelText(/View settings/);
+    const hookRead = editScope.getByLabelText(/View webhooks/);
+    expect(settingsRead).toBeChecked();
+    expect(hookRead).toBeChecked();
+
+    fireEvent.click(hookRead);
+    fireEvent.click(editScope.getByLabelText(/Disabled/));
+    fireEvent.change(editScope.getByLabelText("New password (optional)"), {
+      target: { value: "new-password-12345" },
+    });
+    fireEvent.click(editScope.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => {
+      const put = calls.find(
+        (call) => call.method === "PUT" && call.path === "/api/users/2",
+      );
+      expect(put).toBeDefined();
+      expect(put?.body).toEqual({
+        disabled: true,
+        permissions: ["settings:read"],
+        password: "new-password-12345",
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("heading", { name: "Edit viewer" }),
+      ).not.toBeInTheDocument();
+    });
+
+    const viewerRowAfter = within(screen.getByRole("table"))
+      .getByText("viewer")
+      .closest("tr")!;
+    fireEvent.click(within(viewerRowAfter).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => {
+      expect(
+        calls.some((call) => call.method === "DELETE" && call.path === "/api/users/2"),
+      ).toBe(true);
+    });
+    expect(window.confirm).toHaveBeenCalledWith(
+      'Delete user "viewer"? This cannot be undone.',
+    );
+  });
+
+  it("disables editing the last active admin and changes the current password", async () => {
+    const { calls } = mockFetch(usersHandler());
+    renderUsers();
+
+    const table = await screen.findByRole("table");
+    const adminRow = within(table).getByText("admin").closest("tr")!;
+    fireEvent.click(within(adminRow).getByRole("button", { name: "Edit" }));
+
+    const editHeading = await within(table).findByRole("heading", {
+      name: "Edit admin",
+    });
+    const editPanel = editHeading.closest(".user-edit-panel") as HTMLElement;
+    expect(within(editPanel).getByLabelText(/Disabled/)).toBeDisabled();
+    expect(
+      within(editPanel).queryByLabelText(/View settings/),
+    ).not.toBeInTheDocument();
+
+    const passwordSection = screen.getByRole("region", {
+      name: "Change your password",
+    });
+    const passwordScope = within(passwordSection);
+    fireEvent.change(passwordScope.getByLabelText("Current password"), {
+      target: { value: "old-password-123" },
+    });
+    fireEvent.change(passwordScope.getByLabelText("New password"), {
+      target: { value: "new-password-12345" },
+    });
+    fireEvent.change(passwordScope.getByLabelText("Confirm new password"), {
+      target: { value: "different-password-1" },
+    });
+    fireEvent.click(passwordScope.getByRole("button", { name: "Change password" }));
+    expect(await passwordScope.findByRole("alert")).toHaveTextContent("do not match");
+
+    fireEvent.change(passwordScope.getByLabelText("Confirm new password"), {
+      target: { value: "new-password-12345" },
+    });
+    fireEvent.click(passwordScope.getByRole("button", { name: "Change password" }));
+
+    await waitFor(() => {
+      const post = calls.find(
+        (call) => call.method === "POST" && call.path === "/api/auth/password",
+      );
+      expect(post?.body).toEqual({
+        current_password: "old-password-123",
+        new_password: "new-password-12345",
+      });
+    });
+    expect(
+      await passwordScope.findByRole("status"),
+    ).toHaveTextContent("Password updated");
+  });
+
+  it("shows a server error banner when loading users fails", async () => {
+    mockFetch((request) => {
+      if (request.method === "GET" && request.path === "/api/users") {
+        return { status: 403, body: { detail: "Insufficient permissions" } };
+      }
+      return undefined;
+    });
+    renderUsers();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Insufficient permissions",
+    );
+  });
+});

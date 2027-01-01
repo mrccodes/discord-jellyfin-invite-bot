@@ -17,6 +17,7 @@ from .routers import session as session_router
 from .routers import settings as settings_router
 from .routers import setup as setup_router
 from .routers import system as system_router
+from .routers import users as users_router
 from .routers import webhooks as webhooks_router
 from .routers.system import ensure_ring_handler
 
@@ -75,14 +76,18 @@ def create_app(runtime: Any) -> FastAPI:
     async def _sliding_session_middleware(request: Request, call_next: Any) -> Any:
         response = await call_next(request)
         manager = getattr(runtime, "session_manager", None)
-        if manager is not None and not response.headers.get("set-cookie"):
-            token = manager.get_session_token(request)
-            if token is not None:
-                manager.set_cookie(response, str(token["sid"]))
+        session = getattr(request.state, "auth", None)
+        if manager is not None and session is not None and not response.headers.get("set-cookie"):
+            manager.set_cookie(
+                response,
+                str(session["sid"]),
+                secure=manager.needs_secure(request),
+            )
         return response
 
     for router in (
         session_router.router,
+        users_router.router,
         setup_router.router,
         settings_router.router,
         webhooks_router.router,

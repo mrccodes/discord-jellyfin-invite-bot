@@ -23,13 +23,21 @@ from ...clients.webhooks import (
     unseal_header_value,
 )
 from ...secrets import SecretStore
-from ..auth import require_auth, require_csrf
+from ..auth import (
+    PERMISSION_WEBHOOKS_READ,
+    PERMISSION_WEBHOOKS_WRITE,
+    require_csrf,
+    require_permission,
+)
 from ..schemas import WebhookPayload
 from . import get_runtime, validation_error_response
 
 log = logging.getLogger("usherr.webui.webhooks")
 
 router = APIRouter(tags=["webhooks"])
+
+_dep_webhooks_read = Depends(require_permission(PERMISSION_WEBHOOKS_READ))
+_dep_webhooks_write = Depends(require_permission(PERMISSION_WEBHOOKS_WRITE))
 
 _HOOK_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _ENV_REF_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -341,7 +349,7 @@ def _stored_secret(
 @router.get("/webhooks")
 async def list_webhooks(
     request: Request,
-    _sid: str = Depends(require_auth),
+    _session: dict[str, Any] = _dep_webhooks_read,
 ) -> list[dict[str, Any]]:
     runtime = get_runtime(request)
     repo = runtime.repo
@@ -354,6 +362,7 @@ async def list_webhooks(
 async def create_webhook(
     payload: WebhookPayload,
     request: Request,
+    _session: dict[str, Any] = _dep_webhooks_write,
     _sid: str = Depends(require_csrf),
 ) -> Any:
     runtime = get_runtime(request)
@@ -391,6 +400,7 @@ async def update_webhook(
     webhook_id: int,
     payload: WebhookPayload,
     request: Request,
+    _session: dict[str, Any] = _dep_webhooks_write,
     _sid: str = Depends(require_csrf),
 ) -> Any:
     runtime = get_runtime(request)
@@ -434,6 +444,7 @@ async def update_webhook(
 async def delete_webhook(
     webhook_id: int,
     request: Request,
+    _session: dict[str, Any] = _dep_webhooks_write,
     _sid: str = Depends(require_csrf),
 ) -> dict[str, Any]:
     runtime = get_runtime(request)
@@ -449,7 +460,7 @@ async def delete_webhook(
 @router.get("/webhooks/deliveries")
 async def list_deliveries(
     request: Request,
-    _sid: str = Depends(require_auth),
+    _session: dict[str, Any] = _dep_webhooks_read,
 ) -> list[dict[str, Any]]:
     runtime = get_runtime(request)
     repo = runtime.repo
@@ -478,6 +489,7 @@ async def list_deliveries(
 async def retry_delivery(
     delivery_id: int,
     request: Request,
+    _session: dict[str, Any] = _dep_webhooks_write,
     _sid: str = Depends(require_csrf),
 ) -> dict[str, Any]:
     runtime = get_runtime(request)
@@ -528,6 +540,7 @@ async def retry_delivery(
 async def test_webhook(
     webhook_id: int,
     request: Request,
+    _session: dict[str, Any] = _dep_webhooks_write,
     _sid: str = Depends(require_csrf),
 ) -> dict[str, Any]:
     runtime = get_runtime(request)

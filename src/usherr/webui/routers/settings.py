@@ -10,13 +10,26 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from ... import __version__
 from ...config import ConfigError
 from ...settings_store import SECRET_KEYS, SETTING_KEYS
-from ..auth import require_auth, require_csrf
+from ..auth import (
+    PERMISSION_SECURITY_MANAGE,
+    PERMISSION_SECURITY_REVEAL,
+    PERMISSION_SETTINGS_READ,
+    PERMISSION_SETTINGS_WRITE,
+    has_permission,
+    require_csrf,
+    require_permission,
+)
 from ..schemas import BulkSettingsRequest, SettingUpdateRequest
 from . import config_store_of, get_runtime, validation_error_response
 
 log = logging.getLogger("usherr.webui.settings")
 
 router = APIRouter(tags=["settings"])
+
+_dep_settings_read = Depends(require_permission(PERMISSION_SETTINGS_READ))
+_dep_settings_write = Depends(require_permission(PERMISSION_SETTINGS_WRITE))
+_dep_security_reveal = Depends(require_permission(PERMISSION_SECURITY_REVEAL))
+_dep_security_manage = Depends(require_permission(PERMISSION_SECURITY_MANAGE))
 
 _BOOTSTRAP_ONLY = frozenset({"security.encryption_key"})
 
@@ -43,7 +56,7 @@ def _enrich_groups(groups: dict[str, list[dict[str, Any]]]) -> dict[str, list[di
 @router.get("/settings")
 async def get_settings(
     request: Request,
-    _sid: str = Depends(require_auth),
+    _session: dict[str, Any] = _dep_settings_read,
 ) -> dict[str, Any]:
     runtime = get_runtime(request)
     store = config_store_of(runtime)
@@ -60,6 +73,7 @@ async def update_setting(
     key: str,
     payload: SettingUpdateRequest,
     request: Request,
+    _session: dict[str, Any] = _dep_settings_write,
     _sid: str = Depends(require_csrf),
 ) -> Any:
     runtime = get_runtime(request)
@@ -83,6 +97,7 @@ async def update_setting(
 async def bulk_update_settings(
     payload: BulkSettingsRequest,
     request: Request,
+    _session: dict[str, Any] = _dep_settings_write,
     _sid: str = Depends(require_csrf),
 ) -> Any:
     runtime = get_runtime(request)
@@ -102,6 +117,7 @@ async def bulk_update_settings(
 @router.post("/settings/encryption/apply")
 async def apply_encryption(
     request: Request,
+    _session: dict[str, Any] = _dep_security_manage,
     _sid: str = Depends(require_csrf),
 ) -> dict[str, Any]:
     runtime = get_runtime(request)
@@ -114,7 +130,7 @@ async def apply_encryption(
 async def reveal_setting(
     key: str,
     request: Request,
-    _sid: str = Depends(require_auth),
+    _session: dict[str, Any] = _dep_security_reveal,
 ) -> dict[str, Any]:
     if key not in SECRET_KEYS:
         raise HTTPException(status_code=404, detail="not a secret setting")
@@ -129,8 +145,10 @@ async def reveal_setting(
 async def export_settings(
     request: Request,
     include_secrets: bool = Query(default=False),
-    _sid: str = Depends(require_auth),
+    session: dict[str, Any] = _dep_settings_read,
 ) -> dict[str, Any]:
+    if include_secrets and not has_permission(session["user"], PERMISSION_SECURITY_REVEAL):
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
     runtime = get_runtime(request)
     store = config_store_of(runtime)
     groups = await store.grouped_view()

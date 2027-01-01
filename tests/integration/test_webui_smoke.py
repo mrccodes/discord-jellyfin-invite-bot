@@ -66,7 +66,7 @@ async def _wait_for_server(runtime: UsherrRuntime, run_task: asyncio.Task[None])
 async def test_runtime_serves_spa_and_api_on_ephemeral_port(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in ("USHURR_ENCRYPTION_KEY", *_LEGACY_ENV_NAMES):
+    for name in ("USHERR_ENCRYPTION_KEY", *_LEGACY_ENV_NAMES):
         monkeypatch.delenv(name, raising=False)
     port = _free_port()
     monkeypatch.setenv("WEB_UI_PORT", str(port))
@@ -80,8 +80,16 @@ async def test_runtime_serves_spa_and_api_on_ephemeral_port(
         async with httpx.AsyncClient(base_url=base_url, timeout=5.0) as client:
             session = await client.get("/api/session")
             assert session.status_code == 200, session.text
-            assert session.json()["csrf_token"]
-            assert session.json()["authenticated"] is True
+            assert session.json()["bootstrapped"] is False
+            assert session.json()["authenticated"] is False
+
+            bootstrap = await client.post(
+                "/api/auth/bootstrap",
+                json={"username": "admin", "password": "admin-password-123"},
+            )
+            assert bootstrap.status_code == 200, bootstrap.text
+            assert bootstrap.json()["csrf_token"]
+            assert bootstrap.json()["authenticated"] is True
 
             docs = await client.get("/api/docs")
             assert docs.status_code == 200, docs.text

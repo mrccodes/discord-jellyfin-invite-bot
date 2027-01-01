@@ -55,7 +55,7 @@ def _clear_required_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None
         "QUESTORR_USERNAME",
         "QUESTORR_PASSWORD",
         "POLL_INTERVAL",
-        "USHURR_ENCRYPTION_KEY",
+        "USHERR_ENCRYPTION_KEY",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
@@ -148,8 +148,16 @@ async def test_start_with_valid_env_boots_ui_and_stop_closes_resources(
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             session = await client.get("/api/session")
             assert session.status_code == 200
-            assert session.json()["authenticated"] is True
+            assert session.json()["authenticated"] is False
+            assert session.json()["bootstrapped"] is False
             assert session.json()["setup_complete"] is False
+            assert (await client.get("/api/system/status")).status_code == 401
+            bootstrap = await client.post(
+                "/api/auth/bootstrap",
+                json={"username": "admin", "password": "admin-password-123"},
+            )
+            assert bootstrap.status_code == 200, bootstrap.text
+            assert bootstrap.json()["authenticated"] is True
             status = await client.get("/api/system/status")
             assert status.status_code == 200
             assert status.json()["setup_complete"] is False
@@ -194,6 +202,11 @@ async def test_start_with_invalid_config_and_invalid_webhooks_still_boots(
 
         transport = httpx.ASGITransport(app=runtime.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            bootstrap = await client.post(
+                "/api/auth/bootstrap",
+                json={"username": "admin", "password": "admin-password-123"},
+            )
+            assert bootstrap.status_code == 200, bootstrap.text
             state = await client.get("/api/setup/state")
             assert state.status_code == 200
             body = state.json()

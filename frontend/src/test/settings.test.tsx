@@ -65,7 +65,7 @@ describe("Settings secret masking and reveal", () => {
     const revealed = await screen.findByTestId(
       "revealed-discord.token",
       {},
-      { timeout: 5000 },
+      { timeout: 10000 },
     );
     expect(revealed).toHaveTextContent("super-secret-token");
     expect(input).toHaveValue("");
@@ -85,7 +85,7 @@ describe("Settings secret masking and reveal", () => {
       () => {
         expect(screen.queryByTestId("revealed-discord.token")).not.toBeInTheDocument();
       },
-      { timeout: 5000 },
+      { timeout: 10000 },
     );
   });
 

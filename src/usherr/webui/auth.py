@@ -1,16 +1,19 @@
-"""Signed session cookies, CSRF tokens and optional Web UI passcode."""
+"""Web UI user accounts, database-backed sessions, CSRF and permissions."""
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
 import json
 import logging
 import os
+import re
 import secrets as stdlib_secrets
+import sqlite3
 import time
-from datetime import UTC, datetime
+from collections import deque
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import Header, HTTPException, Request, Response
@@ -22,214 +25,333 @@ log = logging.getLogger("usherr.webui.auth")
 COOKIE_NAME = "usherr_session"
 SESSION_TTL_SECONDS = 30 * 24 * 60 * 60  # 30 days, sliding; no idle timeout
 SESSION_MAX_AGE = 2592000
-PASSCODE_ITERATIONS = 120_000
-PASSCODE_PREFIX = "pbkdf2_sha256"
+PASSWORD_ITERATIONS = 200_000
+PASSWORD_PREFIX = "pbkdf2_sha256"
+MIN_PASSWORD_LENGTH = 12
+USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{2,32}$")
 
-KEY_PASSCODE = "webui.passcode_hash"
 KEY_SETUP_COMPLETE = "webui.setup_complete"
-KEY_AUTH_SESSIONS = "webui.auth_sessions"
+
+LOGIN_MAX_ATTEMPTS = 10
+LOGIN_WINDOW_SECONDS = 60.0
+LOGIN_MAX_TRACKED_IPS = 1024
+
+PERMISSION_SETTINGS_READ = "settings:read"
+PERMISSION_SETTINGS_WRITE = "settings:write"
+PERMISSION_WEBHOOKS_READ = "webhooks:read"
+PERMISSION_WEBHOOKS_WRITE = "webhooks:write"
+PERMISSION_SECURITY_REVEAL = "security:reveal"
+PERMISSION_SECURITY_MANAGE = "security:manage"
+PERMISSION_USERS_MANAGE = "users:manage"
+PERMISSION_SETUP_MANAGE = "setup:manage"
+
+ALL_PERMISSIONS: tuple[str, ...] = (
+    PERMISSION_SETTINGS_READ,
+    PERMISSION_SETTINGS_WRITE,
+    PERMISSION_WEBHOOKS_READ,
+    PERMISSION_WEBHOOKS_WRITE,
+    PERMISSION_SECURITY_REVEAL,
+    PERMISSION_SECURITY_MANAGE,
+    PERMISSION_USERS_MANAGE,
+    PERMISSION_SETUP_MANAGE,
+)
+
+PERMISSION_PRESETS: dict[str, list[str]] = {
+    "read_only": [PERMISSION_SETTINGS_READ, PERMISSION_WEBHOOKS_READ],
+    "operator": [
+        PERMISSION_SETTINGS_READ,
+        PERMISSION_SETTINGS_WRITE,
+        PERMISSION_WEBHOOKS_READ,
+        PERMISSION_WEBHOOKS_WRITE,
+        PERMISSION_SETUP_MANAGE,
+    ],
+    "custom": [],
+}
 
 
-def _read_internal_raw(row: dict[str, Any] | None, default: Any = None) -> Any:
-    if row is None or row.get("value") is None:
-        return default
-    raw = row.get("value")
-    if isinstance(raw, str):
-        try:
-            return json.loads(raw)
-        except (TypeError, ValueError):
-            return raw
-    return raw
+def hash_password(password: str) -> str:
+    if not isinstance(password, str) or not password:
+        raise ValueError("password must be a non-empty string")
+    salt = os.urandom(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PASSWORD_ITERATIONS)
+    return f"{PASSWORD_PREFIX}${PASSWORD_ITERATIONS}${salt.hex()}${digest.hex()}"
 
 
-async def _read_internal(repo: Repository, key: str, default: Any = None) -> Any:
-    return _read_internal_raw(await repo.get_setting(key), default)
+def verify_password(password: str, encoded: str | None) -> bool:
+    if not isinstance(password, str) or not isinstance(encoded, str) or not encoded:
+        return False
+    parts = encoded.split("$")
+    if len(parts) != 4 or parts[0] != PASSWORD_PREFIX:
+        return False
+    try:
+        iterations = int(parts[1])
+        salt = bytes.fromhex(parts[2])
+        expected = bytes.fromhex(parts[3])
+    except (ValueError, TypeError):
+        return False
+    if iterations <= 0 or not salt or not expected:
+        return False
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return hmac.compare_digest(digest, expected)
 
 
-async def _write_internal(repo: Repository, key: str, value: Any) -> None:
-    await repo.set_setting(key, json.dumps(value), encrypted=0, source="ui")
+# Verified against when a username does not exist so failures take comparable time.
+_DUMMY_PASSWORD_HASH = hash_password("usherr-nonexistent-user-password")
 
 
-def _b64encode(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).decode("ascii")
+class BootstrapConflictError(ValueError):
+    """Raised when the first-admin bootstrap is already complete."""
 
 
-def _b64decode(text: str) -> bytes:
-    padding = "=" * (-len(text) % 4)
-    return base64.urlsafe_b64decode(text + padding)
+def validate_username(username: Any) -> str:
+    if not isinstance(username, str) or not USERNAME_RE.fullmatch(username):
+        raise ValueError(
+            "Username must be 2-32 characters and contain only letters, digits, '.', '_' or '-'"
+        )
+    return username
+
+
+def validate_password(password: Any) -> str:
+    if not isinstance(password, str) or len(password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+    return password
+
+
+def public_user(user: dict[str, Any]) -> dict[str, Any]:
+    """Return a user dict safe to send over the API (never includes the hash)."""
+    return {
+        "id": int(user["id"]),
+        "username": str(user["username"]),
+        "is_admin": bool(user.get("is_admin")),
+        "permissions": [str(item) for item in (user.get("permissions") or [])],
+        "disabled": bool(user.get("disabled")),
+        "created_at": user.get("created_at"),
+        "last_login_at": user.get("last_login_at"),
+    }
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _iso(moment: datetime) -> str:
+    return moment.isoformat(timespec="seconds")
+
+
+def _parse_iso(text: Any) -> datetime | None:
+    if not isinstance(text, str) or not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
 
 
 class SessionManager:
-    """Manages long-lived signed sessions, CSRF tokens and the optional passcode."""
+    """Manages user accounts, database-backed sessions, CSRF and login throttling."""
 
     def __init__(self, secret: bytes, repo: Repository) -> None:
         if not secret:
             raise ValueError("session secret must not be empty")
         self.secret = bytes(secret)
         self.repo = repo
+        self._login_failures: dict[str, deque[float]] = {}
 
-    # ---- signed cookie helpers ----
+    # ---- password helpers ----
 
     @staticmethod
-    def new_session_id() -> str:
-        return stdlib_secrets.token_urlsafe(32)
+    def hash_password(password: str) -> str:
+        return hash_password(password)
 
-    def sign(self, sid: str, exp: int | None = None) -> str:
-        expiry = int(time.time()) + SESSION_TTL_SECONDS if exp is None else int(exp)
-        payload = json.dumps(
-            {"sid": sid, "exp": expiry}, separators=(",", ":"), sort_keys=True
-        ).encode("utf-8")
-        payload_b64 = _b64encode(payload)
-        signature = hmac.new(self.secret, payload_b64.encode("ascii"), hashlib.sha256).digest()
-        return f"{payload_b64}.{_b64encode(signature)}"
+    @staticmethod
+    def verify_password(password: str, encoded: str | None) -> bool:
+        return verify_password(password, encoded)
 
-    def verify_token(self, token: str | None) -> dict[str, Any] | None:
-        if not token or "." not in token:
+    # ---- users ----
+
+    async def bootstrapped(self) -> bool:
+        return await self.repo.count_webui_users() > 0
+
+    async def authenticate(self, username: str, password: str) -> dict[str, Any] | None:
+        row = await self.repo.get_webui_user_by_username(str(username))
+        if row is None:
+            verify_password(str(password), _DUMMY_PASSWORD_HASH)
             return None
-        payload_b64, _, sig_b64 = token.partition(".")
-        if not payload_b64 or not sig_b64:
+        encoded = row.get("password_hash")
+        valid = verify_password(str(password), encoded if isinstance(encoded, str) else None)
+        if not valid or bool(row.get("disabled")):
             return None
-        expected = hmac.new(self.secret, payload_b64.encode("ascii"), hashlib.sha256).digest()
-        if not hmac.compare_digest(sig_b64, _b64encode(expected)):
-            return None
+        updated = await self.repo.update_webui_user(int(row["id"]), last_login_at=_iso(_now()))
+        return public_user(updated or row)
+
+    async def create_admin(self, username: str, password: str) -> dict[str, Any]:
+        clean_username = validate_username(username)
+        clean_password = validate_password(password)
         try:
-            payload = json.loads(_b64decode(payload_b64).decode("utf-8"))
-        except Exception:
-            return None
-        if not isinstance(payload, dict):
-            return None
-        sid = payload.get("sid")
-        exp = payload.get("exp")
-        if not isinstance(sid, str) or not sid or not isinstance(exp, int):
-            return None
-        if exp <= int(time.time()):
-            return None
-        return {"sid": sid, "exp": exp}
+            row = await self.repo.create_first_webui_user(
+                clean_username,
+                hash_password(clean_password),
+                list(ALL_PERMISSIONS),
+                is_admin=True,
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("username already exists") from exc
+        if row is None:
+            raise BootstrapConflictError("already bootstrapped")
+        log.info("created initial Web UI admin user '%s'", clean_username)
+        return public_user(row)
 
-    def get_session_token(self, request: Request) -> dict[str, Any] | None:
-        return self.verify_token(request.cookies.get(COOKIE_NAME))
-
-    def set_cookie(self, response: Response, sid: str, exp: int | None = None) -> int:
-        expiry = int(time.time()) + SESSION_TTL_SECONDS if exp is None else int(exp)
-        token = self.sign(sid, expiry)
-        response.set_cookie(
-            key=COOKIE_NAME,
-            value=token,
-            max_age=SESSION_MAX_AGE,
-            httponly=True,
-            samesite="lax",
-            path="/",
-        )
-        return expiry
-
-    def clear_cookie(self, response: Response) -> None:
-        response.delete_cookie(COOKIE_NAME, path="/")
-
-    @staticmethod
-    def expires_at(exp: int) -> str:
-        return datetime.fromtimestamp(exp, UTC).isoformat(timespec="seconds")
+    # ---- sessions ----
 
     def csrf_token(self, sid: str) -> str:
-        return hmac.new(self.secret, f"csrf:{sid}".encode(), hashlib.sha256).hexdigest()
+        return hmac.new(self.secret, sid.encode("utf-8"), hashlib.sha256).hexdigest()
 
     def check_csrf(self, sid: str, provided: str | None) -> bool:
         if not provided:
             return False
         return hmac.compare_digest(provided, self.csrf_token(sid))
 
-    # ---- passcode ----
+    async def create_session(self, user_id: int) -> tuple[str, str]:
+        sid = stdlib_secrets.token_urlsafe(32)
+        now = _now()
+        expires = now + timedelta(seconds=SESSION_TTL_SECONDS)
+        await self.repo.create_webui_session(
+            sid,
+            int(user_id),
+            _iso(now),
+            _iso(now),
+            _iso(expires),
+        )
+        return sid, self.csrf_token(sid)
 
-    async def is_passcode_set(self) -> bool:
-        stored = await _read_internal(self.repo, KEY_PASSCODE, None)
-        return isinstance(stored, str) and bool(stored)
-
-    async def set_passcode(self, passcode: str) -> None:
-        if not isinstance(passcode, str) or not passcode.strip():
-            raise ValueError("passcode must be a non-empty string")
-        salt = os.urandom(16)
-        digest = hashlib.pbkdf2_hmac("sha256", passcode.encode("utf-8"), salt, PASSCODE_ITERATIONS)
-        encoded = f"{PASSCODE_PREFIX}${PASSCODE_ITERATIONS}${salt.hex()}${digest.hex()}"
-        await _write_internal(self.repo, KEY_PASSCODE, encoded)
-
-    async def verify_passcode(self, passcode: str) -> bool:
-        encoded = await _read_internal(self.repo, KEY_PASSCODE, None)
-        if not isinstance(encoded, str) or not encoded:
-            return False
-        parts = encoded.split("$")
-        if len(parts) != 4 or parts[0] != PASSCODE_PREFIX:
-            return False
-        try:
-            iterations = int(parts[1])
-            salt = bytes.fromhex(parts[2])
-            expected = bytes.fromhex(parts[3])
-        except (ValueError, TypeError):
-            return False
-        if iterations <= 0 or not salt or not expected:
-            return False
-        if not isinstance(passcode, str):
-            return False
-        digest = hashlib.pbkdf2_hmac("sha256", passcode.encode("utf-8"), salt, iterations)
-        return hmac.compare_digest(digest, expected)
-
-    # ---- authenticated session tracking ----
-
-    async def _auth_sids(self) -> set[str]:
-        stored = await _read_internal(self.repo, KEY_AUTH_SESSIONS, [])
-        if not isinstance(stored, list):
-            return set()
-        return {str(item) for item in stored if isinstance(item, str)}
-
-    async def _save_auth_sids(self, sids: set[str]) -> None:
-        await _write_internal(self.repo, KEY_AUTH_SESSIONS, sorted(sids))
-
-    async def mark_authenticated(self, sid: str) -> None:
-        sids = await self._auth_sids()
-        if sid not in sids:
-            sids.add(sid)
-            await self._save_auth_sids(sids)
-
-    async def unmark_authenticated(self, sid: str) -> None:
-        sids = await self._auth_sids()
-        if sid in sids:
-            sids.discard(sid)
-            await self._save_auth_sids(sids)
-
-    async def is_authenticated_sid(self, sid: str) -> bool:
-        return sid in await self._auth_sids()
-
-    async def is_authenticated(self, sid: str) -> bool:
-        if not await self.is_passcode_set():
-            return True
-        return await self.is_authenticated_sid(sid)
-
-    async def setup_complete(self) -> bool:
-        return (await _read_internal(self.repo, KEY_SETUP_COMPLETE, False)) is True
-
-    # ---- request resolution ----
-
-    async def resolve_session(self, request: Request, response: Response) -> dict[str, Any]:
-        token = self.get_session_token(request)
-        sid = str(token["sid"]) if token else self.new_session_id()
-        exp = self.set_cookie(response, sid)
-        authenticated = await self.is_authenticated(sid)
+    async def get_session(self, sid: str) -> dict[str, Any] | None:
+        if not sid:
+            return None
+        row = await self.repo.get_webui_session(sid)
+        if row is None:
+            return None
+        now = _now()
+        expires = _parse_iso(row.get("expires_at"))
+        if expires is None or expires <= now:
+            await self.repo.delete_webui_session(sid)
+            return None
+        user_row = await self.repo.get_webui_user(int(row["user_id"]))
+        if user_row is None or bool(user_row.get("disabled")):
+            await self.repo.delete_webui_session(sid)
+            return None
+        new_expires = now + timedelta(seconds=SESSION_TTL_SECONDS)
+        new_expires_iso = _iso(new_expires)
+        await self.repo.touch_webui_session(sid, _iso(now), new_expires_iso)
+        user = public_user(user_row)
         return {
             "sid": sid,
-            "authenticated": authenticated,
+            "user_id": int(user["id"]),
+            "expires_at": new_expires_iso,
             "csrf_token": self.csrf_token(sid),
-            "setup_complete": await self.setup_complete(),
-            "expires_at": self.expires_at(exp),
+            "user": user,
         }
 
-    async def require_authenticated(self, request: Request, response: Response) -> str:
-        token = self.get_session_token(request)
-        if token is not None:
-            sid = str(token["sid"])
+    async def revoke_session(self, sid: str) -> None:
+        if sid:
+            await self.repo.delete_webui_session(sid)
+
+    async def get_current(self, request: Request) -> dict[str, Any] | None:
+        sid = request.cookies.get(COOKIE_NAME)
+        if not sid:
+            return None
+        return await self.get_session(sid)
+
+    def set_cookie(self, response: Response, sid: str, *, secure: bool = False) -> None:
+        response.set_cookie(
+            key=COOKIE_NAME,
+            value=sid,
+            max_age=SESSION_MAX_AGE,
+            httponly=True,
+            samesite="lax",
+            secure=secure,
+            path="/",
+        )
+
+    def clear_cookie(self, response: Response) -> None:
+        response.delete_cookie(COOKIE_NAME, path="/")
+
+    @staticmethod
+    def needs_secure(request: Request) -> bool:
+        try:
+            if request.url.scheme == "https":
+                return True
+        except Exception:  # pragma: no cover - defensive for partial test scopes
+            pass
+        proto = request.headers.get("x-forwarded-proto", "")
+        return proto.split(",")[0].strip().lower() == "https"
+
+    # ---- login rate limiting ----
+
+    @staticmethod
+    def _prune_failures(failures: deque[float], cutoff: float) -> None:
+        while failures and failures[0] < cutoff:
+            failures.popleft()
+
+    def _evict_login_failures(self, now: float) -> None:
+        cutoff = now - LOGIN_WINDOW_SECONDS
+        stale = [
+            key
+            for key, failures in self._login_failures.items()
+            if not failures or failures[-1] < cutoff
+        ]
+        for key in stale:
+            del self._login_failures[key]
+        while len(self._login_failures) >= LOGIN_MAX_TRACKED_IPS:
+            oldest_key = min(
+                self._login_failures,
+                key=lambda key: self._login_failures[key][-1] if self._login_failures[key] else 0.0,
+            )
+            del self._login_failures[oldest_key]
+
+    def login_rate_limited(self, ip: str) -> bool:
+        key = str(ip)
+        now = time.monotonic()
+        failures = self._login_failures.get(key)
+        if failures is None:
+            return False
+        self._prune_failures(failures, now - LOGIN_WINDOW_SECONDS)
+        if not failures:
+            self._login_failures.pop(key, None)
+            return False
+        return len(failures) >= LOGIN_MAX_ATTEMPTS
+
+    def record_login_failure(self, ip: str) -> None:
+        key = str(ip)
+        now = time.monotonic()
+        failures = self._login_failures.get(key)
+        if failures is None:
+            if len(self._login_failures) >= LOGIN_MAX_TRACKED_IPS:
+                self._evict_login_failures(now)
+            failures = deque()
+            self._login_failures[key] = failures
         else:
-            sid = self.new_session_id()
-            self.set_cookie(response, sid)
-        if not await self.is_authenticated(sid):
-            raise HTTPException(status_code=401, detail="Not authenticated")
-        return sid
+            self._prune_failures(failures, now - LOGIN_WINDOW_SECONDS)
+        failures.append(now)
+
+    def clear_login_failures(self, ip: str) -> None:
+        self._login_failures.pop(str(ip), None)
+
+    # ---- misc ----
+
+    async def setup_complete(self) -> bool:
+        row = await self.repo.get_setting(KEY_SETUP_COMPLETE)
+        if row is None or row.get("value") is None:
+            return False
+        raw = row.get("value")
+        if isinstance(raw, str):
+            try:
+                return json.loads(raw) is True
+            except (TypeError, ValueError):
+                return False
+        return raw is True
 
 
 def _session_manager(request: Request) -> SessionManager:
@@ -240,39 +362,72 @@ def _session_manager(request: Request) -> SessionManager:
     return manager
 
 
-async def require_auth(request: Request, response: Response) -> str:
-    """Dependency: require an authenticated session and return its session id."""
-    return await _session_manager(request).require_authenticated(request, response)
+def has_permission(user: dict[str, Any], permission: str) -> bool:
+    if bool(user.get("is_admin")):
+        return True
+    return permission in (user.get("permissions") or [])
+
+
+async def require_auth(request: Request) -> dict[str, Any]:
+    """Dependency: require a valid user session and return it."""
+    cached: dict[str, Any] | None = getattr(request.state, "auth", None)
+    if cached is not None:
+        return cached
+    manager = _session_manager(request)
+    session = await manager.get_current(request)
+    if session is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    request.state.auth = session
+    return session
+
+
+def require_permission(
+    permission: str,
+) -> Callable[[Request], Awaitable[dict[str, Any]]]:
+    """Dependency factory: require authentication plus a permission (admins bypass)."""
+
+    async def dependency(request: Request) -> dict[str, Any]:
+        session = await require_auth(request)
+        if not has_permission(session["user"], permission):
+            raise HTTPException(status_code=403, detail="Insufficient permissions")
+        return session
+
+    dependency.__name__ = f"require_permission_{permission.replace(':', '_')}"
+    return dependency
 
 
 async def require_csrf(
     request: Request,
     x_csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
 ) -> str:
-    """Dependency: require authentication plus a matching CSRF token for mutations.
-
-    ``/api/session/passcode`` is exempt while the caller is verifying the passcode
-    to unlock a locked session.
-    """
+    """Dependency: require authentication plus a matching CSRF token for mutations."""
+    session = await require_auth(request)
     manager = _session_manager(request)
-    token = manager.get_session_token(request)
-    sid: str | None = str(token["sid"]) if token else None
-    passcode_set = await manager.is_passcode_set()
-    verifying = request.url.path == "/api/session/passcode"
-    if sid is None or not await manager.is_authenticated(sid):
-        if verifying and passcode_set:
-            return ""
-        raise HTTPException(status_code=401, detail="Not authenticated")
+    sid = str(session["sid"])
     if not manager.check_csrf(sid, x_csrf_token):
         raise HTTPException(status_code=403, detail="Invalid CSRF token")
     return sid
 
 
 __all__ = [
+    "ALL_PERMISSIONS",
+    "BootstrapConflictError",
     "COOKIE_NAME",
+    "LOGIN_MAX_ATTEMPTS",
+    "LOGIN_MAX_TRACKED_IPS",
+    "LOGIN_WINDOW_SECONDS",
+    "MIN_PASSWORD_LENGTH",
+    "PERMISSION_PRESETS",
     "SESSION_MAX_AGE",
     "SESSION_TTL_SECONDS",
     "SessionManager",
+    "hash_password",
+    "has_permission",
+    "public_user",
     "require_auth",
     "require_csrf",
+    "require_permission",
+    "validate_password",
+    "validate_username",
+    "verify_password",
 ]

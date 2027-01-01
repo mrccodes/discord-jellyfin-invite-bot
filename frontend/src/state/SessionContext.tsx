@@ -16,7 +16,6 @@ interface SessionContextValue {
   loading: boolean;
   error: string | null;
   refresh: () => Promise<SessionInfo | null>;
-  logout: () => Promise<void>;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -43,14 +42,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const logout = useCallback(async () => {
-    try {
-      await api.logout();
-    } finally {
-      await refresh();
-    }
-  }, [refresh]);
-
   useEffect(() => {
     void refresh();
     // No idle logout: keep the sliding session warm while the UI is open.
@@ -61,8 +52,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const value = useMemo(
-    () => ({ session, loading, error, refresh, logout }),
-    [session, loading, error, refresh, logout],
+    () => ({ session, loading, error, refresh }),
+    [session, loading, error, refresh],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

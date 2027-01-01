@@ -68,7 +68,7 @@ services:
 
 2. Copy `compose.yaml` and `.env.example` into your stack directory, rename
    `.env.example` to `.env`, and set `DATA_PATH` if needed. Optionally add
-   `USHURR_ENCRYPTION_KEY` — **exactly 32 characters** from the base64 alphabet
+   `USHERR_ENCRYPTION_KEY` — **exactly 32 characters** from the base64 alphabet
    (`A-Za-z0-9+/=` or URL-safe `-_`). There is no default key and no key file; the
    wizard's **Generate a 32-character key** helper displays a candidate to paste
    into `.env` yourself. Without it, secrets are stored in plaintext and the UI
@@ -89,23 +89,54 @@ services:
 ### TrueNAS SCALE 25.10 (Goldeye)
 
 TrueNAS SCALE 25.10 (**Goldeye**) runs Docker stacks on ZFS and redesigned the
-**Datasets** and **Storage Dashboard** screens. Scope usherr's data to its own
-dataset so permissions, snapshots and replication stay isolated. Keep `/data` on
-**local ZFS**, never on an SMB/NFS share — SQLite WAL mode is unreliable on network
-filesystems.
+**Datasets** and **Storage Dashboard** screens.
 
-1. **Create the dataset.** In **Storage → Datasets → Add Dataset**, create
-   `tank/apps/usherr/data` and choose the **Apps** dataset preset (recommended). The
-   **Apps** preset creates an NFSv4 ACL (Passthrough) with an ACE granting **modify
-   control to group 568 (Apps)**; **Generic** creates POSIX Unix permissions (755).
-   TrueNAS recommends separate datasets for application data. The hidden `ix-apps`
-   dataset is internal Docker storage — do not modify or share it.
-2. **Set ownership.** TrueNAS SCALE's built-in `apps` user/group is **UID/GID 568**,
-   which matches `user: "568:568"`. Select the dataset → **Permissions** widget →
-   **Edit** (opens the ACL Editor for NFSv4 or the Unix Permissions Editor for POSIX).
-   Set Owner and Owner Group to `apps` (568) with **Apply Owner** / **Apply Group**
-   (apply recursively). On an **Apps** preset dataset, group 568 already has a Modify
-   ACE.
+> **How TrueNAS paths map:** pools in **Storage → Datasets** (e.g. `storage` or
+> `nvme-1`) live at `/mnt/<pool>/`. Creating a dataset named `usherr` under pool
+> `storage` gives `/mnt/storage/usherr`; its `data` folder is
+> `/mnt/storage/usherr/data`, which is mounted at `/data` in the container. Replace
+> `<pool>` with your actual pool name.
+>
+> **Recommended: use a dedicated dataset.** Create a dedicated dataset for usherr's
+> data on any local pool, then mount it at `/data`:
+>
+> ```yaml
+> volumes:
+>   - /mnt/<pool>/usherr/data:/data
+> ```
+>
+> Replace `<pool>` with your pool name. The container runs as UID/GID 568 (`apps`),
+> so that user needs write access to the dataset. Keep `/data` on **local ZFS**, never
+> on an SMB/NFS share — SQLite WAL mode is unreliable on network filesystems.
+
+1. **Create the `/usherr` dataset.** In **Storage → Datasets → Add Dataset**, create
+   a dataset named `usherr` on any local pool and choose the **Apps** dataset preset
+   (recommended). The **Apps** preset creates an NFSv4 ACL (Passthrough) with an ACE
+   granting **modify control to group 568 (Apps)**; **Generic** creates POSIX Unix
+   permissions (755). You do **not** need a separate `/data` dataset — just a `data`
+   directory inside `/usherr` (created in step 2), or make `data` a child dataset if
+   you want independent snapshots. The hidden `ix-apps` dataset is internal Docker
+   storage — do not modify or share it.
+2. **Set ownership on `/usherr` (covering `/data`).** TrueNAS SCALE's built-in `apps`
+   user/group is **UID/GID 568**, which matches `user: "568:568"` in `compose.yaml`.
+   Select the `/usherr` dataset → **Permissions** widget → **Edit** (the ACL Editor for
+   NFSv4 or Unix Permissions Editor for POSIX). Set Owner and Owner Group to `apps`
+   (568) with **Apply Owner** / **Apply Group** recursively. On an **Apps** preset
+   dataset, group 568 already has a Modify ACE. Then from **System Settings → Shell**
+   (or SSH), create `data` **first** and `chown -R` on the `/usherr` dataset root
+   **afterwards** so the new `data` directory is covered too:
+
+   ```bash
+   ROOT=/mnt/<pool>/usherr
+   mkdir -p "$ROOT/data"
+   chown -R 568:568 "$ROOT"
+   chmod 700 "$ROOT"
+   getfacl "$ROOT"
+   ```
+
+   On an **Apps (NFSv4)** dataset, inherited ACL entries can override `chown`/`chmod`,
+   so prefer the Permissions UI ACL Editor or strip ACLs in the UI before running
+   `chown`. `setfacl -b` is for POSIX/Generic datasets only, not NFSv4.
 3. **Install via YAML (recommended on 25.10).** In **Apps → Discover**, open the
    three-dot menu next to **Custom App** and choose **Install via YAML**. Enter a name
    that is lowercase alphanumeric, starts with a letter and may contain hyphens inside
@@ -124,9 +155,9 @@ filesystems.
        environment:
          WEB_UI_PORT: "8701"
          DATA_DIR: /data
-         # USHURR_ENCRYPTION_KEY: "replace-with-32-char-base64-key"
+         # USHERR_ENCRYPTION_KEY: "replace-with-32-char-base64-key"
        volumes:
-         - /mnt/tank/apps/usherr/data:/data
+         - /mnt/<pool>/usherr/data:/data
    ```
 
    `env_file:` cannot be used with Install via YAML — put bootstrap variables inline
@@ -134,42 +165,31 @@ filesystems.
    ports; a wrong `/mnt/...` path silently creates an empty folder, so double-check
    the `volumes:` host path. If the published GHCR package is private, make it public
    or run `docker login ghcr.io` from the shell first.
-4. **Set permissions from the shell (optional).** From **System Settings → Shell**
-   (or SSH), the directory must exist and be writable before starting the stack:
-
-   ```bash
-   DATASET=/mnt/tank/apps/usherr/data
-   mkdir -p "$DATASET"
-   chown -R 568:568 "$DATASET"
-   chmod 700 "$DATASET"
-   getfacl "$DATASET"
-   ```
-
-   On an **Apps (NFSv4)** dataset, inherited ACL entries can override `chown`/`chmod`,
-   so prefer the Permissions UI ACL Editor or strip ACLs in the UI before running
-   `chown`. `setfacl -b` is for POSIX/Generic datasets only, not NFSv4.
-5. **Alternative: Custom App wizard.** **Apps → Discover → Custom App**: use image
+4. **Alternative: Custom App wizard.** **Apps → Discover → Custom App**: use image
    `ghcr.io/mrccodes/usherr:latest`, Run As user `568` / group `568`, **Storage
-   Configuration** → **Host Path** `/mnt/tank/apps/usherr/data` mounted to `/data`
+   Configuration** → **Host Path** `/mnt/<pool>/usherr/data` mounted to `/data`
    with **Enable ACL** adding ACE entries for UID/GID 568 (TrueNAS notes that mounting
    a host path does not automatically set permissions), port `8701` → `8701`, and
    individual environment variables `WEB_UI_PORT=8701`, `DATA_DIR=/data` and
-   optionally `USHURR_ENCRYPTION_KEY` (the Custom App wizard takes individual
+   optionally `USHERR_ENCRYPTION_KEY` (the Custom App wizard takes individual
    variables rather than `env_file: .env`).
-6. **Alternative: Dockge.** Dockge still works if installed. Paste `compose.yaml`
-   and `.env` into a stack whose stack directory lives on the ZFS dataset, and set
-   `DATA_PATH` to an **absolute host path** such as `/mnt/tank/apps/usherr/data` —
-   Dockge's working directory is the stack folder, so relative `./data` can end up in
-   the wrong place.
-7. **Ports.** The TrueNAS GUI uses ports 80/443, so `8701` is normally free. Some
+5. **Alternative: Dockge.** Dockge still works if installed. Paste `compose.yaml` and
+   `.env` into a stack; `compose.yaml` keeps `- ${DATA_PATH:-./data}:/data` and
+   `user: "568:568"` (matching TrueNAS SCALE's `apps` user/group). In `.env`, set
+   `DATA_PATH` to an **absolute host path** pointing at your `data` directory, for
+   example `DATA_PATH=/mnt/<pool>/usherr/data`. `DATA_PATH` is Compose-only — usherr
+   itself does not read it — and must be absolute so Dockge mounts the dataset at
+   `/data` rather than a folder inside the stack directory (its working directory is
+   the stack folder, so the relative default `./data` would end up in the wrong place).
+6. **Ports.** The TrueNAS GUI uses ports 80/443, so `8701` is normally free. Some
    media stacks use `8701` as an alternative qBittorrent Web UI port; if it is taken,
    set `WEB_UI_PORT` to a free port (and both sides of `ports:` in Install via YAML,
    for example `"8702:8702"` with `WEB_UI_PORT: "8702"`).
-8. **Snapshots and backups.** Create snapshots with **Data Protection → Periodic
+7. **Snapshots and backups.** Create snapshots with **Data Protection → Periodic
    Snapshot Tasks** for the usherr dataset. Snapshots capture `usherr.db`, which is
    secret-bearing (Discord IDs, webhook header templates). Stop the container briefly
    before a snapshot for a guaranteed consistent SQLite WAL state, and restrict
-   access to replicated snapshots. Back up `USHURR_ENCRYPTION_KEY` **separately** from
+   access to replicated snapshots. Back up `USHERR_ENCRYPTION_KEY` **separately** from
    the dataset — without it, encrypted secrets cannot be decrypted. TrueNAS SCALE
    25.10's automatic apps pool migration applies to `ix-apps` (internal Docker
    storage) and does not move your separate data dataset, but re-check the host path
@@ -180,13 +200,56 @@ filesystems.
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `WEB_UI_PORT` | `8701` | Web UI listen port; Compose publishes it on the same port. |
-| `USHURR_ENCRYPTION_KEY` | unset | Optional 32-character base64-alphabet key for AES-256-GCM encryption at rest. No default, no key file. |
+| `USHERR_ENCRYPTION_KEY` | unset | Optional 32-character base64-alphabet key for AES-256-GCM encryption at rest. No default, no key file. |
 | `DATA_DIR` | `/data` | Directory for `usherr.db` and legacy `state.json` import. |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. |
 
 `DATA_PATH` is Compose-only. Everything else — Discord, Wizarr, Jellyfin, Seerr,
 Questorr, onboarding rules, webhooks, security — is configured in the Web UI. Full
 operator documentation is in the UI under **Documentation** (`/docs`).
+
+## Authentication & users
+
+usherr has **no default Web UI credentials** and no passcode backdoor.
+
+- **First run:** when the database has zero Web UI users, opening
+  `http://<host>:8701` shows **Create admin account** (username + password of at least
+  12 characters + confirm). Submitting creates the first administrator with all
+  permissions and signs you in. This bootstrap is atomic; once any account exists it
+  returns `409`.
+- **Upgrading from v2.0.0:** the old passcode sign-in was removed and existing
+  passcode sessions no longer work. The upgraded database has zero Web UI users, so
+  the **first visitor must bootstrap the admin account immediately** — do it before
+  exposing the UI to anyone else.
+- **Sessions:** accounts sign in with username/password. Passwords are stored as
+  salted PBKDF2-HMAC-SHA256 hashes; sessions are server-side and use an `HttpOnly`
+  cookie with a **30-day sliding expiry** and **no idle timeout** (refreshed on every
+  request). Cookies are marked `Secure` over HTTPS / `X-Forwarded-Proto: https`.
+- **CSRF:** mutating API requests require the session-bound `X-CSRF-Token` header.
+- **Sign out** (sidebar) revokes the session on the server and returns to the sign-in
+  screen. Failed logins are rate limited (10 failures per IP per 60 seconds → `429`).
+- **Users & permissions:** manage accounts on **Users** (`/users`, gated on
+  `users:manage`). Administrators can create restricted users below admin with
+  individual permission checkboxes and quick presets: **Read-only**, **Operator** and
+  **Custom**. `users:manage` can create and manage **non-admin** users only: it cannot
+  modify administrator accounts (password, disable, delete or permissions require an
+  administrator), cannot grant permissions the caller does not hold, and cannot grant
+  `users:manage` or `security:manage`. Restricted users never become administrators.
+  Any signed-in user can change their own password on **My account** (`/account`),
+  which keeps the current session and revokes their other sessions. Disabling a user
+  revokes their sessions immediately; re-enabling does not revive old cookies. The
+  last active administrator cannot be disabled or deleted. The backend enforces every
+  permission check.
+- **Permissions:** `settings:read`, `settings:write`, `webhooks:read`,
+  `webhooks:write`, `security:reveal`, `security:manage`, `users:manage`,
+  `setup:manage`. Administrators bypass all checks.
+- **Locked out?** There is no CLI password-reset flag. As a last resort, stop the
+  container, back up `usherr.db`, and remove the Web UI accounts and sessions:
+  `sqlite3 /path/to/data/usherr.db "DELETE FROM webui_sessions; DELETE FROM webui_users;"`.
+  Restart the container and the **Create admin account** screen returns (user data,
+  settings, Discord data and webhooks are untouched).
+
+Full details are in the in-app docs at `/docs/authentication` and `/docs/security`.
 
 ## Discord requirements
 
@@ -258,7 +321,7 @@ docs at `/docs/commands`.
   Neither it nor `HIDE_CHANNELS_AFTER_ONBOARDING` is a supported v2 setting; the UI
   offers a one-click switch to role-based channel access.
 - Webhooks live in the database and are managed on `/webhooks`; there is no YAML config file.
-- Encryption is opt-in via `USHURR_ENCRYPTION_KEY`; existing secrets can be encrypted with one click.
+- Encryption is opt-in via `USHERR_ENCRYPTION_KEY`; existing secrets can be encrypted with one click.
 - Renaming the GitHub repo / publishing the new GHCR image path is a manual action. Details are in the UI docs at `/docs/upgrade`.
 - On TrueNAS SCALE 25.10 (Goldeye), keep the same ZFS dataset and stop the container before snapshotting or upgrading. 25.10's automatic apps pool migration affects `ix-apps`, not your separate data dataset — re-check the host path after a pool migration.
 

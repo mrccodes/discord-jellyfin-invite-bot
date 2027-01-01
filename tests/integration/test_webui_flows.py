@@ -29,6 +29,17 @@ def _session_csrf(response: httpx.Response) -> str:
     return str(token)
 
 
+async def _bootstrap_admin(client: httpx.AsyncClient) -> str:
+    response = await client.post(
+        "/api/auth/bootstrap",
+        json={"username": "admin", "password": "admin-password-123"},
+    )
+    assert response.status_code == 200, response.text
+    token = response.json()["csrf_token"]
+    assert token
+    return str(token)
+
+
 async def _wait_bot_running(runtime: UsherrRuntime, timeout: float = 3.0) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
@@ -78,7 +89,9 @@ async def test_seeded_env_setup_draft_finish_starts_bot(
         transport = httpx.ASGITransport(app=runtime.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://usherr.test") as client:
             session = await client.get("/api/session")
-            csrf = _session_csrf(session)
+            assert session.status_code == 200
+            assert session.json()["bootstrapped"] is False
+            csrf = await _bootstrap_admin(client)
             assert session.json()["setup_complete"] is False
             headers = {"X-CSRF-Token": csrf}
 
@@ -190,7 +203,7 @@ async def test_webhook_create_gate_and_outbox_delivery_history(
 
         transport = httpx.ASGITransport(app=runtime.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://usherr.test") as client:
-            csrf = _session_csrf(await client.get("/api/session"))
+            csrf = await _bootstrap_admin(client)
             headers = {"X-CSRF-Token": csrf}
             hook_payload = {
                 "name": "outbox-hook",
@@ -267,7 +280,7 @@ async def test_encryption_apply_encrypts_plaintext_secrets_and_reveal(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     _set_env(monkeypatch, base_env)
-    monkeypatch.delenv("USHURR_ENCRYPTION_KEY", raising=False)
+    monkeypatch.delenv("USHERR_ENCRYPTION_KEY", raising=False)
     bootstrap_plain = load_bootstrap_settings()
     plain_runtime = UsherrRuntime(bootstrap_plain)
     await plain_runtime.start()
@@ -278,7 +291,7 @@ async def test_encryption_apply_encrypts_plaintext_secrets_and_reveal(
         await plain_runtime.stop()
 
     key = "Z" * 32
-    _set_env(monkeypatch, base_env, USHURR_ENCRYPTION_KEY=key)
+    _set_env(monkeypatch, base_env, USHERR_ENCRYPTION_KEY=key)
     runtime = UsherrRuntime(load_bootstrap_settings())
     await runtime.start()
     try:
@@ -290,7 +303,7 @@ async def test_encryption_apply_encrypts_plaintext_secrets_and_reveal(
 
         transport = httpx.ASGITransport(app=runtime.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://usherr.test") as client:
-            csrf = _session_csrf(await client.get("/api/session"))
+            csrf = await _bootstrap_admin(client)
             headers = {"X-CSRF-Token": csrf}
             settings_response = await client.get("/api/settings")
             assert settings_response.json()["encryption_status"]["plaintext_secrets"] == 5

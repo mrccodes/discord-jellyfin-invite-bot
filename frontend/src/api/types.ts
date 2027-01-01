@@ -1,7 +1,44 @@
+export type Permission =
+  | "settings:read"
+  | "settings:write"
+  | "webhooks:read"
+  | "webhooks:write"
+  | "security:reveal"
+  | "security:manage"
+  | "users:manage"
+  | "setup:manage";
+
+export type UserPreset = "read_only" | "operator" | "custom";
+
+export interface User {
+  id: number;
+  username: string;
+  is_admin: boolean;
+  permissions: Permission[];
+  disabled: boolean;
+  created_at?: string;
+  last_login_at?: string | null;
+}
+
+export interface UserCreateInput {
+  username: string;
+  password: string;
+  permissions: Permission[];
+  preset?: UserPreset;
+}
+
+export interface UserUpdateInput {
+  permissions?: Permission[];
+  disabled?: boolean;
+  password?: string;
+}
+
 export interface SessionInfo {
   authenticated: boolean;
+  bootstrapped: boolean;
   csrf_token: string;
   setup_complete: boolean;
+  user: User | null;
   expires_at: string | null;
 }
 

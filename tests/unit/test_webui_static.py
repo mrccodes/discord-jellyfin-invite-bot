@@ -44,7 +44,11 @@ async def test_create_app_serves_spa_and_api(tmp_path: Path) -> None:
         assert root.status_code == 200
         assert root.headers["content-type"].startswith("text/html")
         assert 'id="root"' in root.text
-        assert root.text == index_html
+
+        def normalize(text: str) -> str:
+            return text.replace("\r\n", "\n").replace("\r", "\n")
+
+        assert normalize(root.text) == normalize(index_html)
 
         for spa_path in ("/webhooks", "/docs", "/docs/setup-walkthrough", "/setup"):
             response = client.get(spa_path)
@@ -59,8 +63,18 @@ async def test_create_app_serves_spa_and_api(tmp_path: Path) -> None:
 
         session = client.get("/api/session")
         assert session.status_code == 200
-        assert session.json()["csrf_token"]
-        assert session.json()["authenticated"] is True
+        assert session.json()["bootstrapped"] is False
+        assert session.json()["authenticated"] is False
+        assert session.json()["csrf_token"] == ""
+
+        # API endpoints require authentication; bootstrap creates the first admin.
+        assert client.get("/api/docs").status_code == 401
+        bootstrap = client.post(
+            "/api/auth/bootstrap",
+            json={"username": "admin", "password": "admin-password-123"},
+        )
+        assert bootstrap.status_code == 200, bootstrap.text
+        assert bootstrap.json()["csrf_token"]
 
         docs = client.get("/api/docs")
         assert docs.status_code == 200

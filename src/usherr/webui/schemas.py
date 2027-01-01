@@ -7,8 +7,32 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class PasscodeRequest(BaseModel):
-    passcode: str = ""
+class BootstrapRequest(BaseModel):
+    username: str = ""
+    password: str = ""
+
+
+class LoginRequest(BaseModel):
+    username: str = ""
+    password: str = ""
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = ""
+    new_password: str = ""
+
+
+class UserCreateRequest(BaseModel):
+    username: str = ""
+    password: str = ""
+    permissions: list[str] = Field(default_factory=list)
+    preset: str | None = None
+
+
+class UserUpdateRequest(BaseModel):
+    permissions: list[str] | None = None
+    disabled: bool | None = None
+    password: str | None = None
 
 
 class SetupDraftRequest(BaseModel):
@@ -48,9 +72,11 @@ class JobCreateRequest(BaseModel):
 
 class SessionResponse(BaseModel):
     authenticated: bool
+    bootstrapped: bool
     csrf_token: str
     setup_complete: bool
-    expires_at: str
+    user: dict[str, Any] | None = None
+    expires_at: str | None = None
 
 
 class JobResponse(BaseModel):
@@ -74,14 +100,18 @@ class DocContent(BaseModel):
 
 
 __all__ = [
+    "BootstrapRequest",
     "BulkSettingsRequest",
     "DocContent",
     "DocIndexItem",
     "JobCreateRequest",
     "JobResponse",
-    "PasscodeRequest",
+    "LoginRequest",
+    "PasswordChangeRequest",
     "SessionResponse",
     "SettingUpdateRequest",
     "SetupDraftRequest",
+    "UserCreateRequest",
+    "UserUpdateRequest",
     "WebhookPayload",
 ]
