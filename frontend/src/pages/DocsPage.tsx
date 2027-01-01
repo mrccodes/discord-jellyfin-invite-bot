@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import remarkGfm from "remark-gfm";
 
 import { api } from "../api/client";
@@ -223,6 +223,22 @@ export default function DocsPage() {
   const doc = selectedSlug ? contentCache[selectedSlug] : undefined;
   const markdown = doc?.markdown || "";
   const toc = useMemo(() => extractToc(markdown), [markdown]);
+  const location = useLocation();
+
+  useEffect(() => {
+    const hash = location.hash.slice(1);
+    if (!hash || !markdown || docs.length === 0) return;
+    let id: string;
+    try {
+      id = decodeURIComponent(hash);
+    } catch {
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [location.hash, markdown, selectedSlug, docs.length]);
   const isIndexDoc =
     selectedSlug === "index" || selectedSlug === "index.md" || (!routeSlug && selectedSlug === "index");
   const showDisclaimer =

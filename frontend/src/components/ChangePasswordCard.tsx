@@ -47,7 +47,7 @@ export function ChangePasswordCard() {
       <p className="muted">
         Changing your password keeps this session signed in and revokes your other sessions.
       </p>
-      <form className="passcode-form" onSubmit={(event) => void submitPasswordChange(event)}>
+      <form className="password-form" onSubmit={(event) => void submitPasswordChange(event)}>
         <div className="field">
           <label className="setting-label" htmlFor="current-password">
             Current password
@@ -60,6 +60,7 @@ export function ChangePasswordCard() {
             onChange={(event) => setCurrentPassword(event.target.value)}
             autoComplete="current-password"
           />
+          <p className="help-text">Enter the password you currently sign in with.</p>
         </div>
         <div className="field">
           <label className="setting-label" htmlFor="new-password">
@@ -87,6 +88,7 @@ export function ChangePasswordCard() {
             onChange={(event) => setConfirmNewPassword(event.target.value)}
             autoComplete="new-password"
           />
+          <p className="help-text">Type the new password again to confirm it.</p>
         </div>
         {passwordError && (
           <p className="field-error" role="alert">

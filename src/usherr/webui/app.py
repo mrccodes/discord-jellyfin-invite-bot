@@ -111,6 +111,7 @@ def create_app(runtime: Any) -> FastAPI:
     async def spa_fallback(full_path: str) -> Any:
         if full_path == "api" or full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="Not Found")
+        no_store = {"Cache-Control": "no-store"}
         if index_file.is_file() and static_root.is_dir():
             if full_path:
                 candidate = (static_root / full_path).resolve()
@@ -119,9 +120,10 @@ def create_app(runtime: Any) -> FastAPI:
                 except ValueError:
                     raise HTTPException(status_code=404, detail="Not Found") from None
                 if candidate.is_file():
-                    return FileResponse(candidate)
-            return FileResponse(index_file)
-        return HTMLResponse(_FALLBACK_HTML)
+                    headers = no_store if candidate.suffix.lower() == ".html" else None
+                    return FileResponse(candidate, headers=headers)
+            return FileResponse(index_file, headers=no_store)
+        return HTMLResponse(_FALLBACK_HTML, headers=no_store)
 
     return app
 

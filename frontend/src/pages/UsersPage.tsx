@@ -1,8 +1,10 @@
+import { createPortal } from "react-dom";
 import {
   Fragment,
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -56,6 +58,10 @@ const PERMISSIONS: Array<{ id: Permission; label: string; description: string }>
 ];
 
 const ALL_PERMISSION_IDS = PERMISSIONS.map((permission) => permission.id);
+
+function permissionLabel(permission: Permission): string {
+  return PERMISSIONS.find((entry) => entry.id === permission)?.label ?? permission;
+}
 
 const PRESETS: Array<{ id: UserPreset; label: string }> = [
   { id: "read_only", label: "Read-only" },
@@ -138,6 +144,11 @@ export default function UsersPage() {
   const [editPassword, setEditPassword] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState<number | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null);
+  const [togglingIds, setTogglingIds] = useState<number[]>([]);
+  const togglingRef = useRef<Set<number>>(new Set());
+    const triggerRefs = useRef<Record<number, HTMLButtonElement | null>>({});
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -155,6 +166,38 @@ export default function UsersPage() {
   useEffect(() => {
     void loadUsers();
   }, [loadUsers]);
+
+  useEffect(() => {
+    if (openMenuId === null) return;
+    const closeIfOutside = (event: MouseEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest("[data-user-actions]")) {
+        return;
+      }
+      setOpenMenuId(null);
+      setMenuPos(null);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        triggerRefs.current[openMenuId]?.focus();
+        setOpenMenuId(null);
+        setMenuPos(null);
+      }
+    };
+    const closeOnViewportChange = () => setOpenMenuId(null);
+    document.addEventListener("mousedown", closeIfOutside);
+    document.addEventListener("click", closeIfOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    window.addEventListener("scroll", closeOnViewportChange, true);
+    window.addEventListener("resize", closeOnViewportChange);
+    return () => {
+      document.removeEventListener("mousedown", closeIfOutside);
+      document.removeEventListener("click", closeIfOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+      window.removeEventListener("scroll", closeOnViewportChange, true);
+      window.removeEventListener("resize", closeOnViewportChange);
+    };
+  }, [openMenuId]);
 
   const activeAdmins = useMemo(
     () => users.filter((user) => user.is_admin && !user.disabled),
@@ -215,6 +258,8 @@ export default function UsersPage() {
   };
 
   const startEdit = (user: User) => {
+    if (togglingRef.current.size > 0) return;
+    setOpenMenuId(null);
     setEditingId(user.id);
     setEditPermissions(user.is_admin ? [...ALL_PERMISSION_IDS] : [...user.permissions]);
     setEditDisabled(user.disabled);
@@ -263,7 +308,41 @@ export default function UsersPage() {
     }
   };
 
+  const toggleUserDisabled = async (user: User) => {
+    if (togglingRef.current.size > 0) return; // serialize toggles
+    setOpenMenuId(null);
+    setError(null);
+    togglingRef.current.add(user.id);
+    setTogglingIds([...togglingRef.current]);
+    try {
+      await api.updateUser(user.id, { disabled: !user.disabled });
+      await loadUsers();
+    } catch (caught) {
+      setError(errorToMessage(caught));
+    } finally {
+      togglingRef.current.delete(user.id);
+      setTogglingIds([...togglingRef.current]);
+    }
+  };
+
+  const openActionsMenu = (user: User) => {
+    if (openMenuId === user.id) {
+      setOpenMenuId(null);
+      setMenuPos(null);
+      return;
+    }
+    const rect = triggerRefs.current[user.id]?.getBoundingClientRect();
+    if (!rect) return;
+    const flipUp = rect.bottom + 180 > window.innerHeight;
+    setMenuPos({
+      top: flipUp ? Math.max(8, rect.top - 180) : rect.bottom + 4,
+      right: Math.max(8, window.innerWidth - rect.right),
+    });
+    setOpenMenuId(user.id);
+  };
+
   const removeUser = async (user: User) => {
+    setOpenMenuId(null);
     if (
       typeof window !== "undefined" &&
       !window.confirm(`Delete user "${user.username}"? This cannot be undone.`)
@@ -280,7 +359,7 @@ export default function UsersPage() {
   };
 
   return (
-    <div className="page">
+    <div className="page users-page">
       <div className="page-header">
         <div>
           <p className="eyebrow">Access control</p>
@@ -317,21 +396,25 @@ export default function UsersPage() {
           <p className="muted">No Web UI users found.</p>
         )}
         {users.length > 0 && (
-          <div className="table-wrap">
-            <table>
+          <div className="table-wrap users-table-wrap">
+            <table className="table users-table">
+              <caption className="sr-only">Web UI user accounts</caption>
               <thead>
                 <tr>
-                  <th>Username</th>
-                  <th>Role</th>
-                  <th>Permissions</th>
-                  <th>Status</th>
-                  <th>Last login</th>
-                  <th>Actions</th>
+                  <th scope="col">Username</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Permissions</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Last login</th>
+                  <th scope="col" className="actions-cell">
+                    Actions
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {users.map((user) => {
                   const lastAdmin = isLastActiveAdmin(user);
+                  const menuOpen = openMenuId === user.id;
                   return (
                     <Fragment key={user.id}>
                       <tr>
@@ -339,17 +422,23 @@ export default function UsersPage() {
                           <strong>{user.username}</strong>
                         </td>
                         <td>
-                          {user.is_admin ? (
-                            <span className="badge badge-success">Admin</span>
-                          ) : (
-                            <span className="badge badge-muted">Restricted</span>
-                          )}
+                          <span
+                            className={`badge ${user.is_admin ? "badge-success" : "badge-muted"}`}
+                          >
+                            {user.is_admin ? "Admin" : "Restricted"}
+                          </span>
                         </td>
                         <td>
                           {user.is_admin ? (
                             <span className="muted">All permissions</span>
                           ) : user.permissions.length > 0 ? (
-                            <span className="mono">{user.permissions.join(", ")}</span>
+                            <div className="chips permission-chips">
+                              {user.permissions.map((permission) => (
+                                <span className="chip" key={permission} title={permission}>
+                                  {permissionLabel(permission)}
+                                </span>
+                              ))}
+                            </div>
                           ) : (
                             <span className="muted">None</span>
                           )}
@@ -362,34 +451,80 @@ export default function UsersPage() {
                           </span>
                         </td>
                         <td>{formatLastLogin(user.last_login_at)}</td>
-                        <td>
-                          <div className="button-row">
+                        <td className="actions-cell">
+                          <div className="user-actions" data-user-actions={user.id}>
                             <button
                               type="button"
-                              className="btn btn-secondary btn-small"
-                              onClick={() => startEdit(user)}
-                              disabled={editingId === user.id}
+                              className="btn btn-ghost btn-small user-actions-trigger"
+                              ref={(node) => {
+                                triggerRefs.current[user.id] = node;
+                              }}
+                              aria-label={`Actions for ${user.username}`}
+                              aria-expanded={menuOpen}
+                              aria-controls={`user-actions-menu-${user.id}`}
+                              onClick={() => openActionsMenu(user)}
                             >
-                              Edit
+                              ⋯
                             </button>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-small"
-                              onClick={() => void removeUser(user)}
-                              disabled={lastAdmin}
-                              title={
-                                lastAdmin
-                                  ? "Cannot delete the last active admin"
-                                  : undefined
-                              }
-                            >
-                              Delete
-                            </button>
+                            {menuOpen && menuPos && createPortal(
+                              <div
+                                id={`user-actions-menu-${user.id}`}
+                                className="actions-menu actions-menu-portal"
+                                data-user-actions={user.id}
+                                style={{ top: menuPos.top, right: menuPos.right }}
+                              >
+                                <button
+                                  type="button"
+                                  className="actions-menu-item"
+                                  onClick={() => startEdit(user)}
+                                  disabled={
+                                    editingId === user.id || togglingIds.length > 0
+                                  }
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className="actions-menu-item"
+                                  onClick={() => void toggleUserDisabled(user)}
+                                  disabled={
+                                    lastAdmin ||
+                                    togglingIds.length > 0 ||
+                                    editingId === user.id
+                                  }
+                                  title={
+                                    editingId === user.id
+                                      ? "Close the editor first"
+                                      : lastAdmin
+                                        ? "Cannot disable the last active admin"
+                                        : undefined
+                                  }
+                                >
+                                  {user.disabled ? "Enable" : "Disable"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="actions-menu-item actions-menu-danger"
+                                  onClick={() => void removeUser(user)}
+                                  disabled={lastAdmin || editingId === user.id}
+                                  title={
+                                    editingId === user.id
+                                      ? "Close the editor first"
+                                      : lastAdmin
+                                        ? "Cannot delete the last active admin"
+                                        : undefined
+                                  }
+                                >
+                                  Delete
+                                </button>
+                              </div>,
+                              document.body,
+                            )}
                           </div>
                         </td>
                       </tr>
                       {editingId === user.id && (
-                        <tr>
+                        <tr className="user-edit-row">
                           <td colSpan={6}>
                             <div className="user-edit-panel">
                               <h3>Edit {user.username}</h3>
@@ -486,7 +621,7 @@ export default function UsersPage() {
             Restricted users never have administrator access. Pick a preset or tick individual
             permissions.
           </p>
-          <form onSubmit={(event) => void submitAdd(event)}>
+          <form className="user-add-form" onSubmit={(event) => void submitAdd(event)}>
             <div className="field">
               <label className="setting-label" htmlFor="new-user-username">
                 Username

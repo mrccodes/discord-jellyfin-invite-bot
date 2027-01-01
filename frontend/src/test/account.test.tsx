@@ -25,6 +25,10 @@ describe("Account page", () => {
 
     expect(await screen.findByRole("heading", { name: "My account" })).toBeInTheDocument();
     const section = screen.getByRole("region", { name: "Change your password" });
+    const form = section.querySelector("form");
+    expect(form).toHaveClass("password-form");
+    expect(form).not.toHaveClass("passcode-form");
+    expect(within(section).getByText("At least 12 characters.")).toBeInTheDocument();
     const scope = within(section);
 
     fireEvent.change(scope.getByLabelText("Current password"), {

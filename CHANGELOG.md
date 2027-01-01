@@ -4,6 +4,34 @@ All notable changes to usherr are documented here. Versions follow `vX.Y.Z` git 
 the version is defined once in `src/usherr/__init__.py` (`__version__`), which
 `pyproject.toml` reads via hatchling.
 
+## v2.1.0 — 2026-12-31
+
+Non-breaking Web UI overhaul and session/accessibility hardening.
+
+### Changed
+
+- **Navigation:** simplified top-level menu (Setup only while incomplete, Dashboard,
+  expandable Settings sub-nav, Documentation, Translate, GitHub link), SVG icons on
+  top-level items (no emojis), brand icon/title link to Dashboard, separated and
+  outlined Sign out button, removed duplicate port hints from sidebar/topbar, and a
+  subtle setup link on the Dashboard once configured.
+- **Users page:** proper styled table with friendly permission chips, a single
+  expandable three-dots disclosure menu per row (ported so it never clips, with focus
+  restored on Escape), serialized status toggles, and guards against editing/toggling
+  races.
+- **Forms & links:** single-column aligned change-password form, `/webhooks` note
+  explaining the gate response relay with a link to `/docs/webhooks#response-relay-contract`,
+  and docs deep-link scrolling that clears the sticky header.
+- **Session handling:** `Cache-Control: no-store` on SPA HTML prevents stale bundles
+  calling removed endpoints after upgrades; only 401 falls back to the login gate
+  (405 keeps the session and reports an error).
+
+### Fixed
+
+- Addressed all Copilot PR review findings (malformed URL fragments, docs scroll
+  timing/offset, keyboard focus & disclosure semantics, edit/toggle overlap,
+  405 session handling, and mobile dropdown clipping).
+
 ## v2.0.1 — 2026-12-31
 
 Hotfix to v2.0.0: fixes the encryption key env var typo, adds real Web UI

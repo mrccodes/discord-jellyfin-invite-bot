@@ -43,6 +43,7 @@ async def test_create_app_serves_spa_and_api(tmp_path: Path) -> None:
         root = client.get("/")
         assert root.status_code == 200
         assert root.headers["content-type"].startswith("text/html")
+        assert "no-store" in root.headers.get("cache-control", "")
         assert 'id="root"' in root.text
 
         def normalize(text: str) -> str:
@@ -60,6 +61,7 @@ async def test_create_app_serves_spa_and_api(tmp_path: Path) -> None:
         asset_response = client.get(f"/assets/{asset.name}")
         assert asset_response.status_code == 200
         assert asset_response.content == asset.read_bytes()
+        assert "no-store" not in asset_response.headers.get("cache-control", "")
 
         session = client.get("/api/session")
         assert session.status_code == 200
