@@ -4,6 +4,31 @@ All notable changes to usherr are documented here. Versions follow `vX.Y.Z` git 
 the version is defined once in `src/usherr/__init__.py` (`__version__`), which
 `pyproject.toml` reads via hatchling.
 
+## v2.0.1 — 2026-12-31
+
+Hotfix to v2.0.0: fixes the encryption key env var typo, adds real Web UI
+authentication and user management, and clarifies TrueNAS dataset setup.
+
+### Changed
+
+- **Breaking env var rename:** `USHURR_ENCRYPTION_KEY` → `USHERR_ENCRYPTION_KEY`
+  everywhere (old spelling removed). If you set the old key on v2.0.0 and encrypted
+  secrets, rename the variable in `.env` before upgrading or encrypted secrets cannot
+  be decrypted.
+- **Web UI authentication:** no default admin password. First visit creates an admin
+  account (username + password), followed by normal login and a working **Sign out**.
+  Sessions are DB-backed with a 30-day sliding expiry (no idle timeout), CSRF, and
+  PBKDF2 password hashes.
+- **Users & permissions:** admins can create restricted users below admin with
+  permission checkboxes and presets (Read-only / Operator / Custom), disable users
+  (immediately revoking sessions), and manage passwords from **My account** (`/account`).
+  `users:manage` cannot modify admin accounts or grant unheld permissions.
+- **Docs:** TrueNAS SCALE 25.10 (Goldeye) guidance now recommends a dedicated
+  `/usherr` dataset with `/data` as a directory inside it, `chown -R 568:568 /usherr`
+  after creating `/data`, and generic `/mnt/<pool>/usherr/data` paths. New
+  **Authentication & users** docs in the README and Web UI (`/docs/authentication`).
+- **CI/tests:** raised Vitest timeout to avoid runner-load flakes.
+
 ## v2.0.0 — 2026-12-31
 
 Major release: database-driven configuration, a Web UI setup walkthrough on port
