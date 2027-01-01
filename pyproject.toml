@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "usherr"
-version = "1.0.0"
+dynamic = ["version"]
 description = "usherr - Discord media access lifecycle bot (Wizarr, Jellyfin, Seerr, Questorr)"
 requires-python = ">=3.12"
 dependencies = [
@@ -29,6 +29,9 @@ dev = [
     "mypy>=1.10",
     "httpx>=0.27",
 ]
+
+[tool.hatch.version]
+path = "src/usherr/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/usherr"]

@@ -8,6 +8,7 @@ import discord
 import pytest
 
 import usherr.__main__ as cli
+from usherr import __version__
 from usherr.config import ConfigError
 
 
@@ -19,7 +20,7 @@ def test_version(capsys, monkeypatch) -> None:
     code = cli.main(["--version"])
     captured = capsys.readouterr()
     assert code == 0
-    assert captured.out == "usherr 1.0.0\n"
+    assert captured.out == f"usherr {__version__}\n"
     assert captured.err == ""
 
 

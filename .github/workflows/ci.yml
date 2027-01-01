@@ -64,5 +64,12 @@ jobs:
       - name: Build package
         run: uv build
 
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/*
+          if-no-files-found: error
+
       - name: Docker build sanity
         run: docker build -t usherr-ci .

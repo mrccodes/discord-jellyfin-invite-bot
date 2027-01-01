@@ -1,7 +1,59 @@
 # Changelog
 
-All notable changes to usherr are documented here. Versions follow the `vX.Y.Z` git
-tags and the versions in `pyproject.toml` / `src/usherr/__init__.py`.
+All notable changes to usherr are documented here. Versions follow `vX.Y.Z` git tags;
+the version is defined once in `src/usherr/__init__.py` (`__version__`), which
+`pyproject.toml` reads via hatchling.
+
+## v2.0.0 — 2026-12-31
+
+Major release: database-driven configuration, a Web UI setup walkthrough on port
+**8701**, encrypted secrets, role-based channel access, and webhooks managed in the UI.
+Only `main`-branch (original `bot.py`) features and `state.json` are backwards
+compatible; v1.0.0-only env vars and `webhooks.yaml` were removed.
+
+### Added
+
+- **Web UI** (FastAPI + React/TypeScript/Vite SPA, bundled into the wheel and image)
+  listening on `WEB_UI_PORT` (default `8701` — a nod to Usher's album *8701*):
+  - 7-step setup walkthrough with autosave/resume, inline help, and background-job
+    connection tests/auto-discovery so long setups never time out or lose auth.
+  - Long-lived signed session (30-day sliding expiry, no idle timeout), CSRF, optional
+    passcode, grouped settings pages, dashboard, security/advanced pages.
+  - `/webhooks` editor with event subscriptions, `${ENV_VAR}` references, HMAC signing,
+    gate settings, payload templates, test deliveries, and delivery history/retry.
+  - In-app Documentation (`/docs`) with searchable Markdown guides; top-level `docs/`
+    removed and README slimmed to a quick start (including TrueNAS SCALE 25.10 Goldeye
+    instructions and an updated AI disclaimer).
+- **Database-backed settings** in SQLite (`settings` table, schema v2) seeded once
+  from main-branch env vars and pre-filling the UI; UI edits take precedence.
+  Bootstrap env vars are only `DATA_DIR`, `WEB_UI_PORT`, `USHURR_ENCRYPTION_KEY`,
+  and `LOG_LEVEL`.
+- **Optional encryption at rest** (AES-256-GCM) using an operator-supplied
+  32-character base64-alphabet `USHURR_ENCRYPTION_KEY` — no default key and no key
+  file; wizard key generator, one-click encryption of existing secrets, masked API
+  responses with audited reveal. Webhook outbox stores unexpanded/sealed header
+  templates, never expanded secrets.
+- **Role-based channel access:** onboarding role (from `USER_DEFAULT_DISCORD_ROLE_ID`)
+  swapped to a member role after onboarding; replaces per-member channel overwrites
+  and `HIDE_INVITE_CHANNEL` logic.
+- **Native TrueNAS SCALE 25.10 (Goldeye) deployment guide:** ZFS dataset + Apps
+  preset/group 568 permissions, Install via YAML, Custom App, Dockge, snapshots.
+
+### Changed
+
+- Webhooks are stored in the `webhooks` database table; YAML config and `WEBHOOKS_FILE`
+  were removed (never shipped).
+- Bot startup boots the Web UI first and starts/restarts the Discord bot in-process
+  when configuration is complete, instead of crashing on missing env vars.
+- Version is derived from a single source (`src/usherr/__init__.py`) via hatchling.
+
+### Upgrade notes
+
+Point at the new image, keep the `/data` dataset, optionally add
+`USHURR_ENCRYPTION_KEY` (32 chars) to `.env`, and open `http://<host>:8701`.
+Existing `state.json` imports automatically; main-branch env vars seed and pre-fill
+the UI once; `HIDE_INVITE_CHANNEL` is preserved only as an upgrade-compatibility seed
+with a one-click switch to role-based access. See `/docs/upgrade` in the UI.
 
 ## v1.0.0 — 2026-12-31
 

@@ -8,6 +8,7 @@ import pytest
 from discord.ext import commands
 
 import usherr.bot as bot_module
+from usherr import __version__
 from usherr.bot import UsherrBot
 from usherr.clock import SystemClock
 from usherr.config import Settings
@@ -224,7 +225,7 @@ async def test_setup_hook_wires_services_scheduler_cogs_and_guild_sync(
     assert guild.id == settings.guild_id
     bot.tree.sync.assert_awaited_once()
     assert bot.tree.sync.await_args.kwargs["guild"].id == settings.guild_id
-    assert "usherr 1.0.0 ready" in caplog.text
+    assert f"usherr {__version__} ready" in caplog.text
     assert "Server Members Intent" not in caplog.text
 
 

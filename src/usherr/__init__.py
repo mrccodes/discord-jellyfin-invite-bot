@@ -1,5 +1,6 @@
 """usherr - Discord media access lifecycle bot."""
 
-__version__ = "1.0.0"
+# Single source of truth for the version; pyproject.toml reads this via hatchling.
+__version__ = "2.0.0"
 
 __all__ = ["__version__"]

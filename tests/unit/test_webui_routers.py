@@ -11,6 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from usherr import __version__
 from usherr.config import ConfigError, Settings
 from usherr.models import Event
 from usherr.secrets import SecretStore
@@ -952,7 +953,7 @@ async def test_system_status_counts_events_restart_and_logs(
     response = client.get("/api/system/status")
     assert response.status_code == 200
     body = response.json()
-    assert body["version"] == "1.0.0"
+    assert body["version"] == __version__
     assert body["setup_complete"] is False
     assert body["bot_running"] is True
     assert body["bot_state"] == "running"

@@ -66,6 +66,95 @@ services:
    validation without starting the bot:
    `docker compose run --rm usherr --check-config`.
 
+### TrueNAS SCALE 25.10 (Goldeye)
+
+TrueNAS SCALE 25.10 (**Goldeye**) runs Docker stacks on ZFS and redesigned the
+**Datasets** and **Storage Dashboard** screens. Scope usherr's data to its own
+dataset so permissions, snapshots and replication stay isolated. Keep `/data` on
+**local ZFS**, never on an SMB/NFS share — SQLite WAL mode is unreliable on network
+filesystems.
+
+1. **Create the dataset.** In **Storage → Datasets → Add Dataset**, create
+   `tank/apps/usherr/data` and choose the **Apps** dataset preset (recommended). The
+   **Apps** preset creates an NFSv4 ACL (Passthrough) with an ACE granting **modify
+   control to group 568 (Apps)**; **Generic** creates POSIX Unix permissions (755).
+   TrueNAS recommends separate datasets for application data. The hidden `ix-apps`
+   dataset is internal Docker storage — do not modify or share it.
+2. **Set ownership.** TrueNAS SCALE's built-in `apps` user/group is **UID/GID 568**,
+   which matches `user: "568:568"`. Select the dataset → **Permissions** widget →
+   **Edit** (opens the ACL Editor for NFSv4 or the Unix Permissions Editor for POSIX).
+   Set Owner and Owner Group to `apps` (568) with **Apply Owner** / **Apply Group**
+   (apply recursively). On an **Apps** preset dataset, group 568 already has a Modify
+   ACE.
+3. **Install via YAML (recommended on 25.10).** In **Apps → Discover**, open the
+   three-dot menu next to **Custom App** and choose **Install via YAML**. Enter a name
+   that is lowercase alphanumeric, starts with a letter and may contain hyphens inside
+   (for example `usherr`), then paste Compose YAML starting with `services:` or
+   `name:`:
+
+   ```yaml
+   services:
+     usherr:
+       image: ghcr.io/mrccodes/usherr:latest
+       container_name: usherr
+       restart: unless-stopped
+       user: "568:568"
+       ports:
+         - "8701:8701"
+       environment:
+         WEB_UI_PORT: "8701"
+         DATA_DIR: /data
+         # USHURR_ENCRYPTION_KEY: "replace-with-32-char-base64-key"
+       volumes:
+         - /mnt/tank/apps/usherr/data:/data
+   ```
+
+   `env_file:` cannot be used with Install via YAML — put bootstrap variables inline
+   under `environment:`. TrueNAS validates basic YAML syntax but **not** host paths or
+   ports; a wrong `/mnt/...` path silently creates an empty folder, so double-check
+   the `volumes:` host path. If the published GHCR package is private, make it public
+   or run `docker login ghcr.io` from the shell first.
+4. **Set permissions from the shell (optional).** From **System Settings → Shell**
+   (or SSH), the directory must exist and be writable before starting the stack:
+
+   ```bash
+   DATASET=/mnt/tank/apps/usherr/data
+   mkdir -p "$DATASET"
+   chown -R 568:568 "$DATASET"
+   chmod 700 "$DATASET"
+   getfacl "$DATASET"
+   ```
+
+   On an **Apps (NFSv4)** dataset, inherited ACL entries can override `chown`/`chmod`,
+   so prefer the Permissions UI ACL Editor or strip ACLs in the UI before running
+   `chown`. `setfacl -b` is for POSIX/Generic datasets only, not NFSv4.
+5. **Alternative: Custom App wizard.** **Apps → Discover → Custom App**: use image
+   `ghcr.io/mrccodes/usherr:latest`, Run As user `568` / group `568`, **Storage
+   Configuration** → **Host Path** `/mnt/tank/apps/usherr/data` mounted to `/data`
+   with **Enable ACL** adding ACE entries for UID/GID 568 (TrueNAS notes that mounting
+   a host path does not automatically set permissions), port `8701` → `8701`, and
+   individual environment variables `WEB_UI_PORT=8701`, `DATA_DIR=/data` and
+   optionally `USHURR_ENCRYPTION_KEY` (the Custom App wizard takes individual
+   variables rather than `env_file: .env`).
+6. **Alternative: Dockge.** Dockge still works if installed. Paste `compose.yaml`
+   and `.env` into a stack whose stack directory lives on the ZFS dataset, and set
+   `DATA_PATH` to an **absolute host path** such as `/mnt/tank/apps/usherr/data` —
+   Dockge's working directory is the stack folder, so relative `./data` can end up in
+   the wrong place.
+7. **Ports.** The TrueNAS GUI uses ports 80/443, so `8701` is normally free. Some
+   media stacks use `8701` as an alternative qBittorrent Web UI port; if it is taken,
+   set `WEB_UI_PORT` to a free port (and both sides of `ports:` in Install via YAML,
+   for example `"8702:8702"` with `WEB_UI_PORT: "8702"`).
+8. **Snapshots and backups.** Create snapshots with **Data Protection → Periodic
+   Snapshot Tasks** for the usherr dataset. Snapshots capture `usherr.db`, which is
+   secret-bearing (Discord IDs, webhook header templates). Stop the container briefly
+   before a snapshot for a guaranteed consistent SQLite WAL state, and restrict
+   access to replicated snapshots. Back up `USHURR_ENCRYPTION_KEY` **separately** from
+   the dataset — without it, encrypted secrets cannot be decrypted. TrueNAS SCALE
+   25.10's automatic apps pool migration applies to `ix-apps` (internal Docker
+   storage) and does not move your separate data dataset, but re-check the host path
+   after a pool migration.
+
 ### Bootstrap environment variables
 
 | Variable | Default | Notes |
@@ -122,6 +211,27 @@ docs at `/docs/commands`.
 - Webhooks live in the database and are managed on `/webhooks`; there is no YAML config file.
 - Encryption is opt-in via `USHURR_ENCRYPTION_KEY`; existing secrets can be encrypted with one click.
 - Renaming the GitHub repo / publishing the new GHCR image path is a manual action. Details are in the UI docs at `/docs/upgrade`.
+- On TrueNAS SCALE 25.10 (Goldeye), keep the same ZFS dataset and stop the container before snapshotting or upgrading. 25.10's automatic apps pool migration affects `ix-apps`, not your separate data dataset — re-check the host path after a pool migration.
+
+## Releases and versioning
+
+The version is defined once in `src/usherr/__init__.py` (`__version__`);
+`pyproject.toml` reads it via hatchling (`dynamic = ["version"]`), so the wheel,
+`usherr --version`, startup logs and `/api/system/status` always agree.
+
+- **Pull requests / feature branches:** CI only (tests, coverage gate, lint, mypy,
+  frontend build/tests, `uv build`, Docker build sanity). Nothing is published.
+- **Push to `main`:** CI + rolling multi-arch GHCR image tagged `:latest` and
+  `:<sha>`. No semver tags and **no GitHub Release** — this keeps Dockge's `:latest`
+  up to date and gives a per-commit rollback tag.
+- **Push a `vX.Y.Z` tag:** CI + image tagged `:X.Y.Z`, `:X.Y`, `:X`, `:latest`,
+  `:<sha>` **and** a GitHub Release with generated notes plus the `.whl`/`.tar.gz`
+  artifacts attached. The release job checks that the tag matches `__version__`.
+
+To cut a release: update `CHANGELOG.md`, bump `__version__` (e.g. `2.0.1`), commit to
+`main`, then tag and push the tag (`git tag v2.0.1 && git push origin v2.0.1`). No
+PyPI publishing is configured; distribution is the GHCR image and GitHub Release
+assets.
 
 ## Development and tests
 
