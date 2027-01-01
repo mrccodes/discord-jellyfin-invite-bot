@@ -91,7 +91,16 @@ describe("Users page", () => {
     expect(within(table).getByText("Never")).toBeInTheDocument();
 
     const adminRow = within(table).getByText("admin").closest("tr")!;
-    expect(within(adminRow).getByRole("button", { name: "Delete" })).toBeDisabled();
+    fireEvent.click(within(adminRow).getByRole("button", { name: "Actions for admin" }));
+    const adminMenu = screen.getByRole("menu", { name: "Actions for admin" });
+    const adminDelete = within(adminMenu).getByRole("button", { name: "Delete" });
+    expect(adminDelete).toBeDisabled();
+    expect(adminDelete).toHaveAttribute("title", "Cannot delete the last active admin");
+    const adminDisable = within(adminMenu).getByRole("button", { name: "Disable" });
+    expect(adminDisable).toBeDisabled();
+    expect(adminDisable).toHaveAttribute("title", "Cannot disable the last active admin");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 
     const addSection = screen.getByRole("region", { name: "Add user" });
     const readOnly = within(addSection).getByRole("button", { name: "Read-only" });
@@ -164,7 +173,8 @@ describe("Users page", () => {
 
     const table = await screen.findByRole("table");
     const viewerRow = within(table).getByText("viewer").closest("tr")!;
-    fireEvent.click(within(viewerRow).getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(viewerRow).getByRole("button", { name: "Actions for viewer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 
     const editHeading = await within(table).findByRole("heading", {
       name: "Edit viewer",
@@ -204,7 +214,10 @@ describe("Users page", () => {
     const viewerRowAfter = within(screen.getByRole("table"))
       .getByText("viewer")
       .closest("tr")!;
-    fireEvent.click(within(viewerRowAfter).getByRole("button", { name: "Delete" }));
+    fireEvent.click(
+      within(viewerRowAfter).getByRole("button", { name: "Actions for viewer" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
     await waitFor(() => {
       expect(
@@ -222,7 +235,8 @@ describe("Users page", () => {
 
     const table = await screen.findByRole("table");
     const adminRow = within(table).getByText("admin").closest("tr")!;
-    fireEvent.click(within(adminRow).getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(adminRow).getByRole("button", { name: "Actions for admin" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 
     const editHeading = await within(table).findByRole("heading", {
       name: "Edit admin",
@@ -266,6 +280,50 @@ describe("Users page", () => {
     expect(
       await passwordScope.findByRole("status"),
     ).toHaveTextContent("Password updated");
+  });
+
+  it("opens one three-dots actions menu at a time, toggles disabled state and closes on outside click", async () => {
+    let viewerDisabled = false;
+    const { calls } = mockFetch((request) => {
+      if (request.method === "GET" && request.path === "/api/users") {
+        return { body: [ADMIN, { ...VIEWER, disabled: viewerDisabled }] };
+      }
+      if (request.method === "PUT" && request.path === "/api/users/2") {
+        viewerDisabled = true;
+        return { body: { ...VIEWER, disabled: true } };
+      }
+      return undefined;
+    });
+    renderUsers();
+
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText("View settings")).toBeInTheDocument();
+    expect(within(table).getByText("View webhooks")).toBeInTheDocument();
+
+    const viewerRow = within(table).getByText("viewer").closest("tr")!;
+    const adminRow = within(table).getByText("admin").closest("tr")!;
+    fireEvent.click(within(viewerRow).getByRole("button", { name: "Actions for viewer" }));
+    expect(screen.getByRole("menu", { name: "Actions for viewer" })).toBeInTheDocument();
+
+    fireEvent.click(within(adminRow).getByRole("button", { name: "Actions for admin" }));
+    expect(screen.getByRole("menu", { name: "Actions for admin" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menu", { name: "Actions for viewer" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    fireEvent.click(within(viewerRow).getByRole("button", { name: "Actions for viewer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Disable" }));
+
+    await waitFor(() => {
+      const put = calls.find(
+        (call) => call.method === "PUT" && call.path === "/api/users/2",
+      );
+      expect(put?.body).toEqual({ disabled: true });
+    });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
   it("shows a server error banner when loading users fails", async () => {

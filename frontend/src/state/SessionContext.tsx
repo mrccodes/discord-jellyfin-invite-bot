@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { api, setCsrfToken } from "../api/client";
+import { api, ApiError, setCsrfToken } from "../api/client";
 import type { SessionInfo } from "../api/types";
 
 interface SessionContextValue {
@@ -19,6 +19,19 @@ interface SessionContextValue {
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
+
+const UNAUTHENTICATED_FALLBACK: SessionInfo = {
+  authenticated: false,
+  bootstrapped: true,
+  csrf_token: "",
+  setup_complete: false,
+  user: null,
+  expires_at: null,
+};
+
+function isSessionEndpointStatusError(error: unknown): error is ApiError {
+  return error instanceof ApiError && (error.status === 401 || error.status === 405);
+}
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -33,6 +46,31 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setError(null);
       return next;
     } catch (caught) {
+      if (isSessionEndpointStatusError(caught)) {
+        // A stale bundle or reverse proxy can answer /api/session with 401/405
+        // during an upgrade. Re-read the session once, then fall back to the
+        // normal login/bootstrap gate instead of the "could not reach" screen.
+        try {
+          const retry = await api.getSession();
+          setSession(retry);
+          setCsrfToken(retry.csrf_token || "");
+          setError(null);
+          return retry;
+        } catch (retryCaught) {
+          if (isSessionEndpointStatusError(retryCaught)) {
+            setSession(UNAUTHENTICATED_FALLBACK);
+            setCsrfToken("");
+            setError(null);
+            return UNAUTHENTICATED_FALLBACK;
+          }
+          const retryMessage =
+            retryCaught instanceof Error
+              ? retryCaught.message
+              : "Could not load session.";
+          setError(retryMessage);
+          return null;
+        }
+      }
       const message =
         caught instanceof Error ? caught.message : "Could not load session.";
       setError(message);

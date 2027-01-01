@@ -260,7 +260,10 @@ export default function DashboardPage() {
                     : "Finish the setup wizard to configure Discord and your media stack."}
               </p>
               <div className="button-row">
-                <Link className="btn btn-primary" to="/setup">
+                <Link
+                  className={setupComplete ? "btn btn-ghost btn-small" : "btn btn-primary"}
+                  to="/setup"
+                >
                   {setupComplete ? "Open setup wizard" : "Continue setup"}
                 </Link>
                 <Link className="btn btn-secondary" to="/webhooks">

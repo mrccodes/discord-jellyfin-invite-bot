@@ -98,6 +98,28 @@ describe("Webhooks editor validation and creation", () => {
     expect(screen.getByRole("heading", { name: "Edit webhook" })).toBeInTheDocument();
   });
 
+  it("explains the gate response relay contract and links to the docs", async () => {
+    mockFetch((request) => {
+      if (request.method === "GET" && request.path === "/api/webhooks") {
+        return { body: { webhooks: [] } };
+      }
+      if (request.method === "GET" && request.path === "/api/webhooks/deliveries") {
+        return { body: { deliveries: [] } };
+      }
+      return undefined;
+    });
+
+    renderWebhooks();
+
+    await screen.findByRole("button", { name: "Create webhook" });
+    const note = screen.getByText(/Gate hooks/);
+    expect(note).toHaveTextContent("onboarding.requested");
+    expect(note).toHaveTextContent("dm_files");
+    expect(note).toHaveTextContent("max 5 files / 7 MiB");
+    const link = screen.getByRole("link", { name: /VPN\/n8n walkthrough/i });
+    expect(link).toHaveAttribute("href", "/docs/webhooks#response-relay-contract");
+  });
+
   it("accepts ${ENV_VAR} references in webhook URLs and explains delivery-time expansion", async () => {
     setCsrfToken("webhook-csrf");
     const { calls } = mockFetch((request) => {

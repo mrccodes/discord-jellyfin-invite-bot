@@ -224,6 +224,7 @@ describe("First-run bootstrap and login pages", () => {
     renderWithSession(<AppRoutes />);
 
     expect(await screen.findByText(/Signed in as/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.getByRole("link", { name: /Users/ })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
@@ -260,8 +261,49 @@ describe("First-run bootstrap and login pages", () => {
 
     renderWithSession(<AppRoutes />);
     expect(await screen.findByText(/Signed in as/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.queryByRole("link", { name: /Users/ })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: /My account/ })).toBeInTheDocument();
+  });
+
+  it("recovers from a 401/405 session response via refresh instead of the unreachable screen", async () => {
+    let attempts = 0;
+    const { calls } = mockFetch((request) => {
+      if (request.method === "GET" && request.path === "/api/session") {
+        attempts += 1;
+        if (attempts === 1) {
+          return { status: 405, body: { detail: "Method Not Allowed" } };
+        }
+        return { body: sessionPayload({ bootstrapped: true }) };
+      }
+      return undefined;
+    });
+
+    renderWithSession(<AppRoutes />);
+
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Could not reach usherr" }),
+    ).not.toBeInTheDocument();
+    expect(
+      calls.filter((call) => call.method === "GET" && call.path === "/api/session").length,
+    ).toBeGreaterThan(1);
+  });
+
+  it("falls back to the login gate when /api/session keeps returning 401", async () => {
+    mockFetch((request) => {
+      if (request.method === "GET" && request.path === "/api/session") {
+        return { status: 401, body: { detail: "Unauthorized" } };
+      }
+      return undefined;
+    });
+
+    renderWithSession(<AppRoutes />);
+
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Could not reach usherr" }),
+    ).not.toBeInTheDocument();
   });
 
   it("surfaces logout failures via a toast", async () => {

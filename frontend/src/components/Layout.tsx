@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { api } from "../api/client";
 import type { Permission, SystemStatus } from "../api/types";
@@ -10,49 +10,47 @@ import { useToast } from "./ToastProvider";
 interface NavItem {
   to: string;
   label: string;
-  icon: string;
-  end: boolean;
+  end?: boolean;
   requireAny?: Permission[];
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { to: "/setup", label: "Setup", icon: "🚀", end: false, requireAny: ["setup:manage"] },
-  { to: "/", label: "Dashboard", icon: "📊", end: true, requireAny: ["settings:read"] },
-  { to: "/discord", label: "Discord", icon: "🎮", end: false, requireAny: ["settings:read"] },
-  {
-    to: "/media",
-    label: "Media Stack",
-    icon: "🎬",
-    end: false,
-    requireAny: ["settings:read"],
-  },
+const SETUP_NAV_ITEM: NavItem = {
+  to: "/setup",
+  label: "Setup",
+  requireAny: ["setup:manage"],
+};
+
+const DASHBOARD_NAV_ITEM: NavItem = {
+  to: "/",
+  label: "Dashboard",
+  end: true,
+  requireAny: ["settings:read"],
+};
+
+const SETTINGS_NAV_ITEMS: NavItem[] = [
+  { to: "/discord", label: "Discord", requireAny: ["settings:read"] },
+  { to: "/media", label: "Media Stack", requireAny: ["settings:read"] },
   {
     to: "/lifecycle",
     label: "Onboarding & Lifecycle",
-    icon: "♻️",
-    end: false,
     requireAny: ["settings:read"],
   },
   {
     to: "/webhooks",
     label: "Webhooks",
-    icon: "🔗",
-    end: false,
     requireAny: ["webhooks:read", "webhooks:write"],
   },
   {
     to: "/security",
     label: "Security",
-    icon: "🔐",
-    end: false,
     requireAny: ["settings:read", "security:reveal", "security:manage"],
   },
-  { to: "/users", label: "Users", icon: "👤", end: false, requireAny: ["users:manage"] },
-  { to: "/account", label: "My account", icon: "🔑", end: false },
-  { to: "/docs", label: "Documentation", icon: "📚", end: false },
-  { to: "/translate", label: "Translate", icon: "🌐", end: true },
-  { to: "/advanced", label: "Advanced", icon: "⚙️", end: false, requireAny: ["settings:read"] },
+  { to: "/users", label: "Users", requireAny: ["users:manage"] },
+  { to: "/account", label: "My account" },
+  { to: "/advanced", label: "Advanced", requireAny: ["settings:read"] },
 ];
+
+const DISCORD_LINK = "https://discord.com/app";
 
 function encryptionLabel(status: SystemStatus | null): string {
   if (!status?.encryption) return "Encryption unknown";
@@ -81,11 +79,19 @@ function canSeeNav(item: NavItem, session: ReturnType<typeof useSession>["sessio
   return item.requireAny.some((permission) => user.permissions.includes(permission));
 }
 
+function isSettingsPath(pathname: string): boolean {
+  return SETTINGS_NAV_ITEMS.some(
+    (item) => pathname === item.to || pathname.startsWith(`${item.to}/`),
+  );
+}
+
 export function Layout() {
   const { session, error, refresh } = useSession();
   const { pushToast } = useToast();
+  const location = useLocation();
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(() => isSettingsPath(location.pathname));
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     if (typeof window === "undefined") return "light";
     const stored = window.localStorage.getItem("usherr-theme");
@@ -99,6 +105,12 @@ export function Layout() {
     document.documentElement.dataset.theme = theme;
     window.localStorage.setItem("usherr-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (isSettingsPath(location.pathname)) {
+      setSettingsOpen(true);
+    }
+  }, [location.pathname]);
 
   useEffect(() => {
     let cancelled = false;
@@ -127,9 +139,13 @@ export function Layout() {
     await refresh();
   };
 
-  const visibleNavItems = NAV_ITEMS.filter((item) => canSeeNav(item, session));
   const setupComplete = Boolean(session?.setup_complete ?? status?.setup_complete);
-  const port = status?.web_ui_port ?? 8701;
+  const setupVisible = !setupComplete && canSeeNav(SETUP_NAV_ITEM, session);
+  const dashboardVisible = canSeeNav(DASHBOARD_NAV_ITEM, session);
+  const visibleSettingsItems = SETTINGS_NAV_ITEMS.filter((item) =>
+    canSeeNav(item, session),
+  );
+  const settingsVisible = visibleSettingsItems.length > 0;
   const botRunning = Boolean(status?.bot_running);
   const botLabel = botRunning
     ? "Bot running"
@@ -143,7 +159,12 @@ export function Layout() {
         Skip to content
       </a>
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`} aria-label="Main navigation">
-        <div className="sidebar-brand">
+        <Link
+          className="sidebar-brand"
+          to="/"
+          aria-label="usherr"
+          onClick={() => setSidebarOpen(false)}
+        >
           <img
             src="/usherr-icon-white.png"
             alt=""
@@ -160,20 +181,83 @@ export function Layout() {
             <strong>usherr</strong>
             <span className="brand-sub">Media access, in order.</span>
           </div>
-        </div>
+        </Link>
         <nav className="sidebar-nav">
-          {visibleNavItems.map((item) => (
+          {setupVisible && (
             <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
+              to={SETUP_NAV_ITEM.to}
               className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`}
               onClick={() => setSidebarOpen(false)}
             >
-              <span aria-hidden="true">{item.icon}</span>
-              <span>{item.label}</span>
+              Setup
             </NavLink>
-          ))}
+          )}
+          {dashboardVisible && (
+            <NavLink
+              to={DASHBOARD_NAV_ITEM.to}
+              end={DASHBOARD_NAV_ITEM.end}
+              className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`}
+              onClick={() => setSidebarOpen(false)}
+            >
+              Dashboard
+            </NavLink>
+          )}
+          {settingsVisible && (
+            <div className="nav-group">
+              <button
+                type="button"
+                className={`nav-link nav-group-toggle ${settingsOpen ? "nav-group-toggle-open" : ""}`}
+                aria-expanded={settingsOpen}
+                aria-controls="settings-subnav"
+                onClick={() => setSettingsOpen((open) => !open)}
+              >
+                <span>Settings</span>
+                <span className="nav-caret" aria-hidden="true" />
+              </button>
+              {settingsOpen && (
+                <div className="nav-subgroup" id="settings-subnav">
+                  <span className="nav-group-heading">Configuration</span>
+                  {visibleSettingsItems.map((item) => (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={item.end}
+                      className={({ isActive }) =>
+                        `nav-link nav-sublink ${isActive ? "nav-link-active" : ""}`
+                      }
+                      onClick={() => setSidebarOpen(false)}
+                    >
+                      {item.label}
+                    </NavLink>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          <NavLink
+            to="/docs"
+            className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`}
+            onClick={() => setSidebarOpen(false)}
+          >
+            Documentation
+          </NavLink>
+          <NavLink
+            to="/translate"
+            end
+            className={({ isActive }) => `nav-link ${isActive ? "nav-link-active" : ""}`}
+            onClick={() => setSidebarOpen(false)}
+          >
+            Translate
+          </NavLink>
+          <a
+            className="nav-link nav-external"
+            href={DISCORD_LINK}
+            target="_blank"
+            rel="noreferrer"
+            onClick={() => setSidebarOpen(false)}
+          >
+            Discord
+          </a>
         </nav>
         <div className="sidebar-footer">
           {session?.user && (
@@ -181,11 +265,10 @@ export function Layout() {
               Signed in as <strong>{session.user.username}</strong>
             </span>
           )}
-          <span className="port-hint">Default port 8701</span>
           {session?.authenticated && (
             <button
               type="button"
-              className="btn btn-ghost btn-small"
+              className="btn btn-outline btn-small sidebar-signout"
               onClick={() => void signOut()}
             >
               Sign out
@@ -202,7 +285,7 @@ export function Layout() {
             aria-label="Toggle navigation"
             onClick={() => setSidebarOpen((open) => !open)}
           >
-            ☰
+            Menu
           </button>
           <div className="topbar-badges">
             <span className={`badge ${setupComplete ? "badge-success" : "badge-warn"}`}>
@@ -211,9 +294,6 @@ export function Layout() {
             <span className={`badge ${botRunning ? "badge-success" : "badge-muted"}`}>
               <span className={`status-dot ${botRunning ? "status-dot-on" : ""}`} aria-hidden="true" />
               {botLabel}
-            </span>
-            <span className="badge badge-muted mono">
-              {port === 8701 ? "Port 8701" : `Port ${port} (default 8701)`}
             </span>
             <span className={`badge ${encryptionOn(status) ? "badge-success" : "badge-warn"}`}>
               {encryptionLabel(status)}
@@ -226,7 +306,7 @@ export function Layout() {
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
               aria-label="Toggle color theme"
             >
-              {theme === "dark" ? "☀️ Light" : "🌙 Dark"}
+              {theme === "dark" ? "Light" : "Dark"}
             </button>
           </div>
         </header>

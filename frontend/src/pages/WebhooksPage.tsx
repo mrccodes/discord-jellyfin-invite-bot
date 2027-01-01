@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 
 import { api } from "../api/client";
 import type { DeliveryRecord, WebhookRecord } from "../api/types";
@@ -730,6 +731,20 @@ export default function WebhooksPage() {
                 Leave blank to send the full event envelope. Use{" "}
                 <code>{"${event.type}"}</code>, <code>{"${event.id}"}</code> and{" "}
                 <code>{"${data.*}"}</code> placeholders inside string values.
+              </p>
+              <p className="help-text webhook-relay-note">
+                Gate hooks (<code>onboarding.requested</code>) can return{" "}
+                <code>
+                  {
+                    '{"dm_message": "...", "dm_files": [{"filename": "usherr.conf", "content_base64": "..."}]}'
+                  }
+                </code>{" "}
+                and usherr attaches those files to the member&apos;s onboarding DM (max 5 files /
+                7 MiB).{" "}
+                <Link to="/docs/webhooks#response-relay-contract">
+                  See the full VPN/n8n walkthrough
+                </Link>
+                .
               </p>
             </div>
 
