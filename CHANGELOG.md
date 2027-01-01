@@ -26,10 +26,10 @@ compatible; v1.0.0-only env vars and `webhooks.yaml` were removed.
     instructions and an updated AI disclaimer).
 - **Database-backed settings** in SQLite (`settings` table, schema v2) seeded once
   from main-branch env vars and pre-filling the UI; UI edits take precedence.
-  Bootstrap env vars are only `DATA_DIR`, `WEB_UI_PORT`, `USHURR_ENCRYPTION_KEY`,
+  Bootstrap env vars are only `DATA_DIR`, `WEB_UI_PORT`, `USHERR_ENCRYPTION_KEY`,
   and `LOG_LEVEL`.
 - **Optional encryption at rest** (AES-256-GCM) using an operator-supplied
-  32-character base64-alphabet `USHURR_ENCRYPTION_KEY` — no default key and no key
+  32-character base64-alphabet `USHERR_ENCRYPTION_KEY` — no default key and no key
   file; wizard key generator, one-click encryption of existing secrets, masked API
   responses with audited reveal. Webhook outbox stores unexpanded/sealed header
   templates, never expanded secrets.
@@ -56,7 +56,7 @@ compatible; v1.0.0-only env vars and `webhooks.yaml` were removed.
 ### Upgrade notes
 
 Point at the new image, keep the `/data` dataset, optionally add
-`USHURR_ENCRYPTION_KEY` (32 chars) to `.env`, and open `http://<host>:8701`.
+`USHERR_ENCRYPTION_KEY` (32 chars) to `.env`, and open `http://<host>:8701`.
 Existing `state.json` imports automatically; main-branch env vars seed and pre-fill
 the UI once; `HIDE_INVITE_CHANNEL` is preserved only as an upgrade-compatibility seed
 with a one-click switch to role-based access. See `/docs/upgrade` in the UI.

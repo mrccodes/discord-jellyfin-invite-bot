@@ -66,7 +66,7 @@ async def _wait_for_server(runtime: UsherrRuntime, run_task: asyncio.Task[None])
 async def test_runtime_serves_spa_and_api_on_ephemeral_port(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in ("USHURR_ENCRYPTION_KEY", *_LEGACY_ENV_NAMES):
+    for name in ("USHERR_ENCRYPTION_KEY", *_LEGACY_ENV_NAMES):
         monkeypatch.delenv(name, raising=False)
     port = _free_port()
     monkeypatch.setenv("WEB_UI_PORT", str(port))

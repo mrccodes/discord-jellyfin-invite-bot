@@ -266,7 +266,7 @@ async def test_reveal_secret_and_encryption_status(
     repository: Repository, base_env: dict[str, str]
 ) -> None:
     env = dict(base_env)
-    env["USHURR_ENCRYPTION_KEY"] = KEY
+    env["USHERR_ENCRYPTION_KEY"] = KEY
     store, _ = await _store(repository, env, key=KEY)
     assert await store.reveal_secret("discord.token") == "test-discord-token"
     assert await store.reveal_secret("wizarr.api_key") == "wizarr-api-key"
@@ -305,7 +305,7 @@ async def test_enable_encryption_converts_plaintext_idempotently(
         await plain_store.enable_encryption()
 
     env = dict(base_env)
-    env["USHURR_ENCRYPTION_KEY"] = KEY
+    env["USHERR_ENCRYPTION_KEY"] = KEY
     keyed = ConfigStore(repository, SecretStore(KEY), env=env)
     keyed_settings = await keyed.initialize()
     assert keyed_settings.wizarr_api_key == "wizarr-api-key"
@@ -361,7 +361,7 @@ async def test_enable_encryption_encrypts_webhook_secrets_and_sensitive_headers(
     assert before["plaintext_secrets"] == 7
 
     env = dict(base_env)
-    env["USHURR_ENCRYPTION_KEY"] = KEY
+    env["USHERR_ENCRYPTION_KEY"] = KEY
     keyed = ConfigStore(repository, SecretStore(KEY), env=env)
     await keyed.initialize()
     converted = await keyed.enable_encryption()
@@ -394,21 +394,21 @@ async def test_validate_current_reports_bootstrap_seed_and_db_errors(
     assert "setting 'jellyfin.url' (JELLYFIN_URL) must be an http(s) URL" in joined
 
     bad_env = dict(base_env)
-    bad_env["USHURR_ENCRYPTION_KEY"] = "too-short"
+    bad_env["USHERR_ENCRYPTION_KEY"] = "too-short"
     bad_store = ConfigStore(repository, SecretStore(), env=bad_env)
     errors = await bad_store.validate_current()
-    assert any("USHURR_ENCRYPTION_KEY" in error for error in errors)
+    assert any("USHERR_ENCRYPTION_KEY" in error for error in errors)
 
 
 async def test_initialize_rejects_invalid_bootstrap_env(
     repository: Repository, base_env: dict[str, str]
 ) -> None:
     env = dict(base_env)
-    env["USHURR_ENCRYPTION_KEY"] = "bad-key"
+    env["USHERR_ENCRYPTION_KEY"] = "bad-key"
     store = ConfigStore(repository, SecretStore(), env=env)
     with pytest.raises(ConfigError) as exc_info:
         await store.initialize()
-    assert any("USHURR_ENCRYPTION_KEY" in error for error in exc_info.value.errors)
+    assert any("USHERR_ENCRYPTION_KEY" in error for error in exc_info.value.errors)
 
 
 async def test_initialize_reports_invalid_env_values_without_seeding(
@@ -560,7 +560,7 @@ def test_load_bootstrap_settings_defaults_and_validation(tmp_path: Path) -> None
         {
             "DATA_DIR": str(tmp_path / "d"),
             "WEB_UI_PORT": "9001",
-            "USHURR_ENCRYPTION_KEY": KEY,
+            "USHERR_ENCRYPTION_KEY": KEY,
             "LOG_LEVEL": "debug",
         }
     )
@@ -572,13 +572,13 @@ def test_load_bootstrap_settings_defaults_and_validation(tmp_path: Path) -> None
         load_bootstrap_settings(
             {
                 "WEB_UI_PORT": "abc",
-                "USHURR_ENCRYPTION_KEY": "bad",
+                "USHERR_ENCRYPTION_KEY": "bad",
                 "LOG_LEVEL": "LOUD",
             }
         )
     joined = "\n".join(exc_info.value.errors)
     assert "WEB_UI_PORT must be an integer" in joined
-    assert "USHURR_ENCRYPTION_KEY" in joined
+    assert "USHERR_ENCRYPTION_KEY" in joined
     assert "LOG_LEVEL must be one of" in joined
 
     with pytest.raises(ConfigError) as exc_info:

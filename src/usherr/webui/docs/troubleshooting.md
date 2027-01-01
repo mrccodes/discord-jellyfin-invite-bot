@@ -296,7 +296,7 @@ host paths or ports; a wrong `/mnt/...` volume path silently creates an empty fo
 **Fix:** check that the `volumes:` host path (for example
 `/mnt/tank/apps/usherr/data:/data`) matches the dataset you created, and correct the
 volume path in the app. `env_file:` cannot be used with Install via YAML — put
-`WEB_UI_PORT`, `DATA_DIR` and optional `USHURR_ENCRYPTION_KEY` inline under
+`WEB_UI_PORT`, `DATA_DIR` and optional `USHERR_ENCRYPTION_KEY` inline under
 `environment:`.
 
 ### TrueNAS: `/data` on an SMB/NFS share

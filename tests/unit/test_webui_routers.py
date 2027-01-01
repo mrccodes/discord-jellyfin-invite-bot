@@ -114,7 +114,7 @@ async def _make_runtime(
     secrets = SecretStore(key)
     env_copy = dict(env or {})
     if key:
-        env_copy["USHURR_ENCRYPTION_KEY"] = key
+        env_copy["USHERR_ENCRYPTION_KEY"] = key
     store = ConfigStore(repo, secrets, env=env_copy)
     settings: Settings | None = None
     try:

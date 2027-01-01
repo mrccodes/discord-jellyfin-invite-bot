@@ -8,7 +8,7 @@ what is stored in `/data`, and how to handle webhook signing and TLS.
 Encryption is **optional** and operator-supplied. There is **no default key and no
 key file**: the app never ships, auto-generates or silently uses a key.
 
-### `USHURR_ENCRYPTION_KEY`
+### `USHERR_ENCRYPTION_KEY`
 
 - Must be **exactly 32 characters** from the base64 alphabet: `A-Za-z0-9+/=` or the
   URL-safe `-_`. Anything else is rejected.
@@ -43,13 +43,13 @@ Technical details:
 
 ### Without a key
 
-If `USHURR_ENCRYPTION_KEY` is not set, secrets are stored in **plaintext** in
+If `USHERR_ENCRYPTION_KEY` is not set, secrets are stored in **plaintext** in
 `usherr.db` and the UI shows a prominent warning with instructions. Everything still
 works; protecting `/data` (below) is then your main safeguard.
 
 ### Enabling encryption later
 
-If you add `USHURR_ENCRYPTION_KEY` to `.env` and restart, existing plaintext secrets
+If you add `USHERR_ENCRYPTION_KEY` to `.env` and restart, existing plaintext secrets
 are **not** converted automatically. The Security page offers **Enable / Apply
 encryption**, which encrypts all plaintext secret rows in one transaction. It is
 idempotent (already-encrypted values are left alone), so it is safe to run again.
@@ -96,7 +96,7 @@ Discord IDs and webhook header templates, and plaintext secrets when no encrypti
 is configured. Create snapshots with **Data Protection → Periodic Snapshot Tasks**;
 the hidden `ix-apps` dataset is internal Docker storage, not your data. Stop the
 container briefly before taking a snapshot for a guaranteed consistent SQLite WAL
-state, and restrict access to replicated snapshots. Back up `USHURR_ENCRYPTION_KEY`
+state, and restrict access to replicated snapshots. Back up `USHERR_ENCRYPTION_KEY`
 **separately** from the dataset: without it, encrypted secrets cannot be decrypted.
 
 See [Upgrading from the original bot (`main`)](/docs/upgrade) for how legacy

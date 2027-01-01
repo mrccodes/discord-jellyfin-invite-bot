@@ -15,7 +15,7 @@ from .secrets import SecretKeyError, validate_key
 BOOTSTRAP_ENV: tuple[str, ...] = (
     "DATA_DIR",
     "WEB_UI_PORT",
-    "USHURR_ENCRYPTION_KEY",
+    "USHERR_ENCRYPTION_KEY",
     "LOG_LEVEL",
 )
 
@@ -155,12 +155,12 @@ def load_bootstrap_settings(env: Mapping[str, str] | None = None) -> Settings:
                 )
 
     encryption_key: str | None = None
-    key_raw = get("USHURR_ENCRYPTION_KEY")
+    key_raw = get("USHERR_ENCRYPTION_KEY")
     if key_raw:
         try:
             encryption_key = validate_key(key_raw)
         except SecretKeyError as exc:
-            errors.append(f"env USHURR_ENCRYPTION_KEY: {exc}")
+            errors.append(f"env USHERR_ENCRYPTION_KEY: {exc}")
 
     data_dir = Path(get("DATA_DIR") or "/data")
     log_level = (get("LOG_LEVEL") or "INFO").upper()
@@ -325,12 +325,12 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         )
 
     encryption_key: str | None = None
-    key_raw = get("USHURR_ENCRYPTION_KEY")
+    key_raw = get("USHERR_ENCRYPTION_KEY")
     if key_raw:
         try:
             encryption_key = validate_key(key_raw)
         except SecretKeyError as exc:
-            errors.append(f"env USHURR_ENCRYPTION_KEY: {exc}")
+            errors.append(f"env USHERR_ENCRYPTION_KEY: {exc}")
 
     webhooks_file = data_dir / "webhooks.yaml"
 

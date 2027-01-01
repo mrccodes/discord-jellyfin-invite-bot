@@ -74,7 +74,7 @@ export default function SecurityPage() {
             <div className="banner banner-warn">
               <div>
                 <strong>Encryption is off.</strong> Secrets are stored in plaintext until you add a
-                32-character key to <code>.env</code> as <code>USHURR_ENCRYPTION_KEY</code> and
+                32-character key to <code>.env</code> as <code>USHERR_ENCRYPTION_KEY</code> and
                 restart the container.
               </div>
             </div>

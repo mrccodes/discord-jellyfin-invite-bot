@@ -233,7 +233,7 @@ SETTING_META: dict[str, dict[str, Any]] = {
     "webui.port": {"label": "Web UI Port", "help": "Bootstrap port for the Web UI (WEB_UI_PORT)."},
     "security.encryption_key": {
         "label": "Encryption Key",
-        "help": "Bootstrap USHURR_ENCRYPTION_KEY (never stored in DB).",
+        "help": "Bootstrap USHERR_ENCRYPTION_KEY (never stored in DB).",
     },
     "legacy.hide_channels_after_onboarding": {
         "label": "Legacy Channel Hiding",

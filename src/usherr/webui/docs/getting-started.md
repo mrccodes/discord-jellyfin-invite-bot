@@ -92,7 +92,7 @@ TrueNAS SCALE 25.10 (**Goldeye**) runs Docker stacks on ZFS and redesigned the
    YAML starting with `services:` or `name:`. Use the ready-to-paste snippet in the
    repository `README.md`: `user: "568:568"`, `ports: ["8701:8701"]`, `environment:`
    with `WEB_UI_PORT: "8701"`, `DATA_DIR: /data` and optionally
-   `USHURR_ENCRYPTION_KEY`, and `volumes: ["/mnt/tank/apps/usherr/data:/data"]`.
+   `USHERR_ENCRYPTION_KEY`, and `volumes: ["/mnt/tank/apps/usherr/data:/data"]`.
    `env_file:` cannot be used — put bootstrap variables inline under `environment:`.
    TrueNAS validates basic YAML syntax but **not** host paths or ports; a wrong
    `/mnt/...` path silently creates an empty folder.
@@ -116,7 +116,7 @@ TrueNAS SCALE 25.10 (**Goldeye**) runs Docker stacks on ZFS and redesigned the
    with **Enable ACL** adding ACE entries for UID/GID 568 (TrueNAS notes that mounting
    a host path does not automatically set permissions), port `8701`, and individual
    environment variables `WEB_UI_PORT=8701`, `DATA_DIR=/data` and optionally
-   `USHURR_ENCRYPTION_KEY`.
+   `USHERR_ENCRYPTION_KEY`.
 6. **Dockge.** Still works if installed: paste `compose.yaml` and `.env` and set
    `DATA_PATH=/mnt/tank/apps/usherr/data` (an **absolute host path**). Dockge's
    working directory is the stack folder, so relative `./data` can end up in the
@@ -135,7 +135,7 @@ there; everything else is entered in the wizard and stored in the database:
 ```dotenv
 WEB_UI_PORT=8701
 # Optional — see step 3
-USHURR_ENCRYPTION_KEY=
+USHERR_ENCRYPTION_KEY=
 DATA_PATH=./data
 ```
 
@@ -143,7 +143,7 @@ DATA_PATH=./data
 
 Secrets are encrypted at rest only when you supply your own key:
 
-- `USHURR_ENCRYPTION_KEY` must be **exactly 32 characters** from the base64 alphabet
+- `USHERR_ENCRYPTION_KEY` must be **exactly 32 characters** from the base64 alphabet
   (`A-Za-z0-9+/=` or URL-safe `-_`).
 - There is **no default key and no key file**. The app never ships, auto-generates or
   silently uses a key.
@@ -153,7 +153,7 @@ Secrets are encrypted at rest only when you supply your own key:
 - You can also generate one locally, for example with `openssl rand -base64 24`
   (produces 32 base64 characters).
 
-Without `USHURR_ENCRYPTION_KEY`, secrets are stored in plaintext and the UI shows a
+Without `USHERR_ENCRYPTION_KEY`, secrets are stored in plaintext and the UI shows a
 prominent warning with instructions. If you add the key later, the Security page
 offers **Enable / Apply encryption** to encrypt existing plaintext secrets in one
 click. Keep the key safe with your backups: secrets encrypted with it can only be

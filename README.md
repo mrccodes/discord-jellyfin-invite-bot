@@ -68,7 +68,7 @@ services:
 
 2. Copy `compose.yaml` and `.env.example` into your stack directory, rename
    `.env.example` to `.env`, and set `DATA_PATH` if needed. Optionally add
-   `USHURR_ENCRYPTION_KEY` — **exactly 32 characters** from the base64 alphabet
+   `USHERR_ENCRYPTION_KEY` — **exactly 32 characters** from the base64 alphabet
    (`A-Za-z0-9+/=` or URL-safe `-_`). There is no default key and no key file; the
    wizard's **Generate a 32-character key** helper displays a candidate to paste
    into `.env` yourself. Without it, secrets are stored in plaintext and the UI
@@ -124,7 +124,7 @@ filesystems.
        environment:
          WEB_UI_PORT: "8701"
          DATA_DIR: /data
-         # USHURR_ENCRYPTION_KEY: "replace-with-32-char-base64-key"
+         # USHERR_ENCRYPTION_KEY: "replace-with-32-char-base64-key"
        volumes:
          - /mnt/tank/apps/usherr/data:/data
    ```
@@ -154,7 +154,7 @@ filesystems.
    with **Enable ACL** adding ACE entries for UID/GID 568 (TrueNAS notes that mounting
    a host path does not automatically set permissions), port `8701` → `8701`, and
    individual environment variables `WEB_UI_PORT=8701`, `DATA_DIR=/data` and
-   optionally `USHURR_ENCRYPTION_KEY` (the Custom App wizard takes individual
+   optionally `USHERR_ENCRYPTION_KEY` (the Custom App wizard takes individual
    variables rather than `env_file: .env`).
 6. **Alternative: Dockge.** Dockge still works if installed. Paste `compose.yaml`
    and `.env` into a stack whose stack directory lives on the ZFS dataset, and set
@@ -169,7 +169,7 @@ filesystems.
    Snapshot Tasks** for the usherr dataset. Snapshots capture `usherr.db`, which is
    secret-bearing (Discord IDs, webhook header templates). Stop the container briefly
    before a snapshot for a guaranteed consistent SQLite WAL state, and restrict
-   access to replicated snapshots. Back up `USHURR_ENCRYPTION_KEY` **separately** from
+   access to replicated snapshots. Back up `USHERR_ENCRYPTION_KEY` **separately** from
    the dataset — without it, encrypted secrets cannot be decrypted. TrueNAS SCALE
    25.10's automatic apps pool migration applies to `ix-apps` (internal Docker
    storage) and does not move your separate data dataset, but re-check the host path
@@ -180,7 +180,7 @@ filesystems.
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `WEB_UI_PORT` | `8701` | Web UI listen port; Compose publishes it on the same port. |
-| `USHURR_ENCRYPTION_KEY` | unset | Optional 32-character base64-alphabet key for AES-256-GCM encryption at rest. No default, no key file. |
+| `USHERR_ENCRYPTION_KEY` | unset | Optional 32-character base64-alphabet key for AES-256-GCM encryption at rest. No default, no key file. |
 | `DATA_DIR` | `/data` | Directory for `usherr.db` and legacy `state.json` import. |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. |
 
@@ -258,7 +258,7 @@ docs at `/docs/commands`.
   Neither it nor `HIDE_CHANNELS_AFTER_ONBOARDING` is a supported v2 setting; the UI
   offers a one-click switch to role-based channel access.
 - Webhooks live in the database and are managed on `/webhooks`; there is no YAML config file.
-- Encryption is opt-in via `USHURR_ENCRYPTION_KEY`; existing secrets can be encrypted with one click.
+- Encryption is opt-in via `USHERR_ENCRYPTION_KEY`; existing secrets can be encrypted with one click.
 - Renaming the GitHub repo / publishing the new GHCR image path is a manual action. Details are in the UI docs at `/docs/upgrade`.
 - On TrueNAS SCALE 25.10 (Goldeye), keep the same ZFS dataset and stop the container before snapshotting or upgrading. 25.10's automatic apps pool migration affects `ix-apps`, not your separate data dataset — re-check the host path after a pool migration.
 

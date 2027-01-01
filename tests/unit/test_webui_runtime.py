@@ -55,7 +55,7 @@ def _clear_required_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None
         "QUESTORR_USERNAME",
         "QUESTORR_PASSWORD",
         "POLL_INTERVAL",
-        "USHURR_ENCRYPTION_KEY",
+        "USHERR_ENCRYPTION_KEY",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))

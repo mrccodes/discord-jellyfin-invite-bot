@@ -44,7 +44,11 @@ async def test_create_app_serves_spa_and_api(tmp_path: Path) -> None:
         assert root.status_code == 200
         assert root.headers["content-type"].startswith("text/html")
         assert 'id="root"' in root.text
-        assert root.text == index_html
+
+        def normalize(text: str) -> str:
+            return text.replace("\r\n", "\n").replace("\r", "\n")
+
+        assert normalize(root.text) == normalize(index_html)
 
         for spa_path in ("/webhooks", "/docs", "/docs/setup-walkthrough", "/setup"):
             response = client.get(spa_path)

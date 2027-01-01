@@ -13,14 +13,14 @@ lifecycle commands and webhooks, and replaces per-member channel hiding with rol
 3. Replace `compose.yaml` with the v2 stack — note the new `ports:` entry for the Web UI
    (default `8701`), and the unchanged `user: "568:568"`, `env_file: .env` and
    `${DATA_PATH:-./data}:/data` volume. Remove the old `/app/bot.py` bind mount.
-4. Optional: add `USHURR_ENCRYPTION_KEY` (exactly 32 base64-alphabet characters) to
+4. Optional: add `USHERR_ENCRYPTION_KEY` (exactly 32 base64-alphabet characters) to
    `.env` before first start. There is no default key and no key file; without it,
    secrets are stored in plaintext and the UI shows a warning. You can add it later and
    encrypt existing secrets with one click.
 
    ```dotenv
    WEB_UI_PORT=8701
-   USHURR_ENCRYPTION_KEY=
+   USHERR_ENCRYPTION_KEY=
    ```
 
 5. If the published container image path moved from
@@ -32,7 +32,7 @@ lifecycle commands and webhooks, and replaces per-member channel hiding with rol
    upgrading so `usherr.db` is in a consistent SQLite WAL state. 25.10's automatic
    apps pool migration moves `ix-apps` (internal Docker storage), not your separate
    data dataset; re-check the host path after a pool migration. ZFS snapshots are
-   secret-bearing — back up `USHURR_ENCRYPTION_KEY` separately from the dataset.
+   secret-bearing — back up `USHERR_ENCRYPTION_KEY` separately from the dataset.
 
 ## What happens on first start
 
@@ -98,7 +98,7 @@ permissions).
 
 ## Encryption is opt-in
 
-- Without `USHURR_ENCRYPTION_KEY`, secrets are stored in plaintext in the database and
+- Without `USHERR_ENCRYPTION_KEY`, secrets are stored in plaintext in the database and
   the UI warns.
 - With a 32-character key in `.env`, restart the container and use **Enable / Apply
   encryption** (Security or Welcome & Security step) to encrypt existing plaintext
@@ -124,7 +124,7 @@ permissions).
 1. Back up `/data` and `.env`.
 2. Update `compose.yaml` (add `ports`, keep `user`, `.env`, `/data`; remove the
    `bot.py` bind mount) and the image reference if it changed.
-3. Optionally set `USHURR_ENCRYPTION_KEY` (32 base64-alphabet characters) in `.env`.
+3. Optionally set `USHERR_ENCRYPTION_KEY` (32 base64-alphabet characters) in `.env`.
 4. Start the stack and open `http://<host>:8701`.
 5. Review pre-filled settings; set a member role and Discord channel permissions.
 6. Click **Finish Setup & Start Bot**, then walk through `/webhooks` and `/docs` to

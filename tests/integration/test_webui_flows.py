@@ -267,7 +267,7 @@ async def test_encryption_apply_encrypts_plaintext_secrets_and_reveal(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     _set_env(monkeypatch, base_env)
-    monkeypatch.delenv("USHURR_ENCRYPTION_KEY", raising=False)
+    monkeypatch.delenv("USHERR_ENCRYPTION_KEY", raising=False)
     bootstrap_plain = load_bootstrap_settings()
     plain_runtime = UsherrRuntime(bootstrap_plain)
     await plain_runtime.start()
@@ -278,7 +278,7 @@ async def test_encryption_apply_encrypts_plaintext_secrets_and_reveal(
         await plain_runtime.stop()
 
     key = "Z" * 32
-    _set_env(monkeypatch, base_env, USHURR_ENCRYPTION_KEY=key)
+    _set_env(monkeypatch, base_env, USHERR_ENCRYPTION_KEY=key)
     runtime = UsherrRuntime(load_bootstrap_settings())
     await runtime.start()
     try:

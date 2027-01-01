@@ -62,4 +62,4 @@ live in the app. Only a few bootstrap variables belong in `.env` (see
 - **Webhooks in the database.** Manage hooks on `/webhooks`, with an enabled toggle,
   delivery history and retry.
 - **Optional encryption at rest.** Supply your own 32-character key in
-  `USHURR_ENCRYPTION_KEY`; there is no default key and no key file.
+  `USHERR_ENCRYPTION_KEY`; there is no default key and no key file.
