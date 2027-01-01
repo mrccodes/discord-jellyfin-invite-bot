@@ -17,12 +17,6 @@ live in the app. Only a few bootstrap variables belong in `.env` (see
 > it may have bugs or security issues, so please look it over before running it on
 > your own server.
 
-## Why port 8701?
-
-Port 8701 is a nod to Usher's 2001 album *8701*, named for 1987 (when he started
-singing in church) and 2001 (its release year). The album was released on 8/7/01.
-Change the port with `WEB_UI_PORT` if you need another one.
-
 ## Start here
 
 - [Getting started](/docs/getting-started) — Dockge/Compose quick start, data

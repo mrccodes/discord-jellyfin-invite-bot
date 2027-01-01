@@ -17,9 +17,9 @@ port **8701**. usherr itself contains no VPN provider integrations.
 ## Quick start (Docker Compose / Dockge)
 
 Configuration lives in the Web UI; `.env` only holds a few bootstrap values. The
-container boots the UI first on port **8701** (a nod to Usher's 2001 album *8701*),
-then the 7-step setup wizard collects your Discord and media-stack settings and
-starts the bot in-process.
+container boots the UI first on port
+[**8701**](https://en.wikipedia.org/wiki/8701), then the 7-step setup wizard collects
+your Discord and media-stack settings and starts the bot in-process.
 
 `compose.yaml` in this repo is Dockge-ready:
 
