@@ -261,6 +261,19 @@ textarea {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
+.nav-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  color: currentColor;
+}
+
+.nav-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .nav-group {
   display: flex;
   flex-direction: column;

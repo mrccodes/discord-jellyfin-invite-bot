@@ -117,6 +117,10 @@ describe("Navigation layout", () => {
     expect(externalGithub).toBeDefined();
     expect(externalGithub).toHaveAttribute("target", "_blank");
     expect(externalGithub).toHaveAttribute("rel", "noreferrer");
+    expect(externalGithub?.querySelector("svg.nav-icon")).not.toBeNull();
+    expect(
+      screen.getByRole("link", { name: "Dashboard" }).querySelector("svg.nav-icon"),
+    ).not.toBeNull();
 
     const settingsToggle = screen.getByRole("button", { name: "Settings" });
     expect(settingsToggle).toHaveAttribute("aria-expanded", "true");
