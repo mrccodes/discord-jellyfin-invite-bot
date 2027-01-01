@@ -2166,9 +2166,11 @@ input[type="checkbox"] {
   margin: 0;
 }
 
-/* Keep row action dropdowns from being clipped by overflow-x on the users table. */
-.users-table-wrap {
-  overflow: visible;
+/* The users table scrolls horizontally on narrow screens; its actions menu
+   is portaled to document.body so it is never clipped by overflow. */
+.actions-menu-portal {
+  position: fixed;
+  z-index: 60;
 }
 
 @media (max-width: 720px) {
@@ -2179,5 +2181,16 @@ input[type="checkbox"] {
 
   .users-table .user-edit-row td {
     padding: 10px;
+  }
+}
+
+/* Keep deep-linked documentation headings clear of the sticky topbar. */
+.markdown-body :is(h1, h2, h3, h4, h5, h6) {
+  scroll-margin-top: 76px;
+}
+
+@media (max-width: 720px) {
+  .markdown-body :is(h1, h2, h3, h4, h5, h6) {
+    scroll-margin-top: 112px;
   }
 }

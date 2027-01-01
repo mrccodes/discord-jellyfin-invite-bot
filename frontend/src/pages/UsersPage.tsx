@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import {
   Fragment,
   useCallback,
@@ -144,8 +145,10 @@ export default function UsersPage() {
   const [editError, setEditError] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<number | null>(null);
-  const [togglingId, setTogglingId] = useState<number | null>(null);
-  const triggerRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null);
+  const [togglingIds, setTogglingIds] = useState<number[]>([]);
+  const togglingRef = useRef<Set<number>>(new Set());
+    const triggerRefs = useRef<Record<number, HTMLButtonElement | null>>({});
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -172,20 +175,27 @@ export default function UsersPage() {
         return;
       }
       setOpenMenuId(null);
+      setMenuPos(null);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         triggerRefs.current[openMenuId]?.focus();
         setOpenMenuId(null);
+        setMenuPos(null);
       }
     };
+    const closeOnViewportChange = () => setOpenMenuId(null);
     document.addEventListener("mousedown", closeIfOutside);
     document.addEventListener("click", closeIfOutside);
     document.addEventListener("keydown", closeOnEscape);
+    window.addEventListener("scroll", closeOnViewportChange, true);
+    window.addEventListener("resize", closeOnViewportChange);
     return () => {
       document.removeEventListener("mousedown", closeIfOutside);
       document.removeEventListener("click", closeIfOutside);
       document.removeEventListener("keydown", closeOnEscape);
+      window.removeEventListener("scroll", closeOnViewportChange, true);
+      window.removeEventListener("resize", closeOnViewportChange);
     };
   }, [openMenuId]);
 
@@ -248,7 +258,7 @@ export default function UsersPage() {
   };
 
   const startEdit = (user: User) => {
-    if (togglingId === user.id) return;
+    if (togglingRef.current.size > 0) return;
     setOpenMenuId(null);
     setEditingId(user.id);
     setEditPermissions(user.is_admin ? [...ALL_PERMISSION_IDS] : [...user.permissions]);
@@ -299,17 +309,36 @@ export default function UsersPage() {
   };
 
   const toggleUserDisabled = async (user: User) => {
+    if (togglingRef.current.size > 0) return; // serialize toggles
     setOpenMenuId(null);
     setError(null);
-    setTogglingId(user.id);
+    togglingRef.current.add(user.id);
+    setTogglingIds([...togglingRef.current]);
     try {
       await api.updateUser(user.id, { disabled: !user.disabled });
       await loadUsers();
     } catch (caught) {
       setError(errorToMessage(caught));
     } finally {
-      setTogglingId(null);
+      togglingRef.current.delete(user.id);
+      setTogglingIds([...togglingRef.current]);
     }
+  };
+
+  const openActionsMenu = (user: User) => {
+    if (openMenuId === user.id) {
+      setOpenMenuId(null);
+      setMenuPos(null);
+      return;
+    }
+    const rect = triggerRefs.current[user.id]?.getBoundingClientRect();
+    if (!rect) return;
+    const flipUp = rect.bottom + 180 > window.innerHeight;
+    setMenuPos({
+      top: flipUp ? Math.max(8, rect.top - 180) : rect.bottom + 4,
+      right: Math.max(8, window.innerWidth - rect.right),
+    });
+    setOpenMenuId(user.id);
   };
 
   const removeUser = async (user: User) => {
@@ -433,25 +462,23 @@ export default function UsersPage() {
                               aria-label={`Actions for ${user.username}`}
                               aria-expanded={menuOpen}
                               aria-controls={`user-actions-menu-${user.id}`}
-                              onClick={() =>
-                                setOpenMenuId((current) =>
-                                  current === user.id ? null : user.id,
-                                )
-                              }
+                              onClick={() => openActionsMenu(user)}
                             >
                               ⋯
                             </button>
-                            {menuOpen && (
+                            {menuOpen && menuPos && createPortal(
                               <div
                                 id={`user-actions-menu-${user.id}`}
-                                className="actions-menu"
+                                className="actions-menu actions-menu-portal"
+                                data-user-actions={user.id}
+                                style={{ top: menuPos.top, right: menuPos.right }}
                               >
                                 <button
                                   type="button"
                                   className="actions-menu-item"
                                   onClick={() => startEdit(user)}
                                   disabled={
-                                    editingId === user.id || togglingId === user.id
+                                    editingId === user.id || togglingIds.length > 0
                                   }
                                 >
                                   Edit
@@ -462,7 +489,7 @@ export default function UsersPage() {
                                   onClick={() => void toggleUserDisabled(user)}
                                   disabled={
                                     lastAdmin ||
-                                    togglingId === user.id ||
+                                    togglingIds.length > 0 ||
                                     editingId === user.id
                                   }
                                   title={
@@ -490,7 +517,8 @@ export default function UsersPage() {
                                 >
                                   Delete
                                 </button>
-                              </div>
+                              </div>,
+                              document.body,
                             )}
                           </div>
                         </td>

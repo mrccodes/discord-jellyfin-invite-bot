@@ -433,6 +433,47 @@ describe("Users page", () => {
     });
   });
 
+  it("serializes status toggles across different users", async () => {
+    const extra = { ...VIEWER, id: 3, username: "editor" };
+    let resolvePut: (() => void) | null = null;
+    const putStarted = new Promise<void>((resolve) => {
+      resolvePut = resolve;
+    });
+    const { calls } = mockFetch((request) => {
+      if (request.method === "GET" && request.path === "/api/users") {
+        return { body: [ADMIN, VIEWER, extra] };
+      }
+      if (request.method === "PUT" && request.path === "/api/users/2") {
+        return putStarted.then(() => ({ body: { ...VIEWER, disabled: true } }));
+      }
+      if (request.method === "PUT" && request.path === "/api/users/3") {
+        return { body: { ...extra, disabled: true } };
+      }
+      return undefined;
+    });
+    renderUsers();
+
+    const viewerRow = (await screen.findByText("viewer")).closest("tr")!;
+    fireEvent.click(within(viewerRow).getByRole("button", { name: "Actions for viewer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Disable" }));
+
+    const editorRow = screen.getByText("editor").closest("tr")!;
+    fireEvent.click(within(editorRow).getByRole("button", { name: "Actions for editor" }));
+    expect(screen.getByRole("button", { name: "Disable" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+    expect(
+      calls.filter((call) => call.method === "PUT" && call.path === "/api/users/3"),
+    ).toHaveLength(0);
+
+    await act(async () => {
+      resolvePut?.();
+      await putStarted;
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Disable" })).not.toBeDisabled();
+    });
+  });
+
   it("shows a server error banner when loading users fails", async () => {
     mockFetch((request) => {
       if (request.method === "GET" && request.path === "/api/users") {
