@@ -223,15 +223,18 @@ The version is defined once in `src/usherr/__init__.py` (`__version__`);
   frontend build/tests, `uv build`, Docker build sanity). Nothing is published.
 - **Push to `main`:** CI + rolling multi-arch GHCR image tagged `:latest` and
   `:<sha>`. No semver tags and **no GitHub Release** — this keeps Dockge's `:latest`
-  up to date and gives a per-commit rollback tag.
-- **Push a `vX.Y.Z` tag:** CI + image tagged `:X.Y.Z`, `:X.Y`, `:X`, `:latest`,
-  `:<sha>` **and** a GitHub Release with generated notes plus the `.whl`/`.tar.gz`
-  artifacts attached. The release job checks that the tag matches `__version__`.
+  up to date and gives a per-commit rollback tag. `:latest` is **only** moved by `main`.
+- **Push a `vX.Y.Z` tag:** CI + immutable semver image tagged `:X.Y.Z`, `:X.Y`, `:X`,
+  `:<sha>` (does **not** move `:latest`) **and** a GitHub Release with generated notes
+  plus the `.whl`/`.tar.gz` artifacts attached. The release job checks that the tag
+  matches `__version__`. Pre-release tags like `v2.0.0-rc.1` publish only
+  `:2.0.0-rc.1` and `:<sha>` (plus a prerelease GitHub Release).
 
-To cut a release: update `CHANGELOG.md`, bump `__version__` (e.g. `2.0.1`), commit to
-`main`, then tag and push the tag (`git tag v2.0.1 && git push origin v2.0.1`). No
-PyPI publishing is configured; distribution is the GHCR image and GitHub Release
-assets.
+To cut a release: update `CHANGELOG.md`, bump `__version__` (e.g. `2.0.1`), commit,
+then tag and push the tag (`git tag v2.0.1 && git push origin v2.0.1`). You can tag
+and test a release candidate from a feature branch before merging to `main` and
+moving `:latest`. No PyPI publishing is configured; distribution is the GHCR image
+and GitHub Release assets.
 
 ## Development and tests
 
