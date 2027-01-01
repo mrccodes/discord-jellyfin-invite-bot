@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Purple cyborg jellyfish" style="opacity: 1" xmlns:c2pa="http://c2pa.org/manifest">
+<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="110" y1="80" x2="400" y2="440" style="opacity: 1"><stop offset="0" stop-color="#d06be0"></stop><stop offset=".45" stop-color="#aa5cc3"></stop><stop offset="1" stop-color="#00a4dc"></stop></linearGradient></defs>
+<g fill="none" stroke="url(#g)" stroke-width="16" stroke-linecap="round">
+<path d="M150 260 C120 310 180 345 140 400 C125 420 130 435 142 442"></path>
+<path d="M203 265 C178 320 232 360 198 448"></path>
+<path d="M256 265 V330 L232 354 V420" stroke-width="12"></path>
+<path d="M309 265 V350 L336 377 V445" stroke-width="12"></path>
+<path d="M362 260 V305 L392 335 V395" stroke-width="12"></path>
+</g>
+<g fill="#000" stroke="url(#g)" stroke-width="7"><circle cx="232" cy="430" r="12"></circle><circle cx="336" cy="455" r="12"></circle><circle cx="392" cy="405" r="12"></circle></g>
+<path d="M106 258 C106 140 172 82 256 82 C340 82 406 140 406 258 Q369 232 331 258 Q294 232 256 258 Q218 232 181 258 Q143 232 106 258Z" fill="url(#g)"></path>
+<path d="M256 82 C340 82 406 140 406 258 Q369 232 331 258 Q294 232 256 258Z" fill="#241332" stroke="url(#g)" stroke-width="6" stroke-linejoin="round"></path>
+<g fill="none" stroke="#aa5cc3" stroke-width="4"><path d="M256 130 H300 L318 112 H350"></path><path d="M370 205 H390 M262 220 H290 L305 235"></path></g>
+<g fill="#d9a6ea"><circle cx="350" cy="112" r="6"></circle><circle cx="305" cy="235" r="6"></circle><circle cx="276" cy="106" r="5"></circle></g>
+<ellipse cx="185" cy="185" rx="20" ry="28" fill="#000"></ellipse><circle cx="192" cy="175" r="7" fill="#fff"></circle>
+<circle cx="327" cy="180" r="36" fill="#000" stroke="#c9b4d8" stroke-width="8"></circle>
+<circle cx="327" cy="180" r="17" fill="#00c8ff"></circle><circle cx="327" cy="180" r="7" fill="#fff"></circle>
+<path d="M140 152 Q165 112 213 104" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="10" stroke-linecap="round"></path>
+<path d="M256 82 V52" stroke="#aa5cc3" stroke-width="7"></path><circle cx="256" cy="44" r="12" fill="#00c8ff"></circle>
+</svg>

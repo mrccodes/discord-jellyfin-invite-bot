@@ -1,199 +1,325 @@
-# Discord Jellyfin Invite Bot
+# usherr
 
-A small always-on Discord bot that lets server members self-serve a Jellyfin invite with
-`/invite`, then wires everything else up automatically once the invite is claimed:
-**Wizarr** creates the Jellyfin account, **Seerr** gets the matching request account, and
-**Questorr** gets the Discord ↔ Seerr user mapping.
+<p align="center">
+  <img src="assets/usherr.svg" alt="usherr icon" width="128" />
+</p>
+
+usherr is a Discord bot that manages the full lifecycle of media-server access for a
+single server: self-serve, admin, auto-invited and guest-pass onboarding through the
+**Wizarr → Jellyfin → Seerr → Questorr** chain, admin lifecycle controls (kick,
+suspend, guestpass, blocklist), and generic outbound webhooks so automation such as
+n8n can handle VPN onboarding and offboarding. It is configured through a Web UI on
+port **8701**. usherr itself contains no VPN provider integrations.
 
 > [!NOTE]
-> The code in this project was written and tested by AI (DeepSeek V4.1 Flash) and hasn't been thoroughly reviewed or tested by hand. It works for my setup, but it may have bugs or security issues, so please look it over before running it on your own server.
+> **AI disclaimer:** The code in this project was written and tested by AI —
+> DeepSeek V4.1 Flash, GLM-5.3, and Hy4.1 Flash — with architecture review passes,
+> and hasn't been thoroughly reviewed or tested by hand. It works for my setup, but
+> it may have bugs or security issues, so please look it over before running it on
+> your own server.
 
-## How it works
+## Prerequisites & integrations
 
-1. A member runs `/invite` in the configured channel — or, with `AUTO_INVITE` on (the
-   default), the bot does this step automatically the moment someone joins the server.
-2. The bot creates a single-use [Wizarr](https://github.com/wizarrrr/wizarr) invitation and
-   DMs the link to the member.
-3. The member opens the link and creates their Jellyfin account through Wizarr's invite
-   wizard (Wizarr creates the account on the Jellyfin server).
-4. A background poll notices the invitation was used (`status: "used"`, `used_by` = Jellyfin
-   username) and completes the chain:
-   - looks the user up in Jellyfin (`GET /Users`),
-   - imports the user into [Seerr](https://github.com/seerr-team/seerr)
-     (`POST /api/v1/user/import-from-jellyfin`, or looks up an existing Seerr user),
-   - maps the Discord user to that Seerr user in
-     [Questorr](https://github.com/Jellyforge-Dev/Questorr) (`POST /api/user-mappings`).
-5. The member gets a DM confirming the link; the bot then hides the invite channel from them
-   (member overwrite `view_channel=False`). An optional admin channel gets a line for every
-   mapping (and for failures that keep retrying).
+Have these running and reachable from the usherr container before finishing setup:
 
-Because it's a plain Discord bot, the same bot token can still be used by other REST-only
-scripts (cron jobs, dashboards, etc.) — this process just adds a Gateway connection for
-interactions.
+| Integration | Status | What usherr uses it for |
+| --- | --- | --- |
+| [Discord](https://discord.com/developers/applications) | **Required** | Slash commands, member events, onboarding role swap, DMs |
+| [Jellyfin](https://github.com/jellyfin/jellyfin) | **Required** | Media accounts and access enable/disable (suspensions, guest passes) |
+| [Wizarr](https://github.com/wizarrrr/wizarr) | **Required** | Single-use invite links and Jellyfin account creation |
+| [Seerr](https://github.com/seerr-team/seerr) | **Required** | Request-account import and cleanup on `/kick` |
+| [Questorr](https://github.com/Jellyforge-Dev/Questorr) | **Required** | Discord ↔ Seerr user mapping |
+| [n8n](https://n8n.io/) / any HTTP webhook receiver | Optional | VPN onboarding/offboarding via generic outbound webhooks (no native VPN integrations) |
 
-## Requirements
+All four media-stack integrations are required to complete the setup wizard; optional
+automation like WireGuard peer provisioning is configured on the `/webhooks` page.
 
-- A Jellyfin server and an admin API key
-- Wizarr connected to that Jellyfin server, with an API key, reachable by invitees at a
-  **public URL** (the browser flow happens on Wizarr, so guests need to load it from wherever
-  they are; a Cloudflare Tunnel / reverse proxy hostname works)
-- Seerr with an admin API key
-- Questorr with a dashboard admin login
-- A Discord application invited with the `bot` and `applications.commands` scopes.
-  - With `AUTO_INVITE` on (default) or `USER_DEFAULT_DISCORD_ROLE_ID` set, enable
-    **Server Members Intent** for the bot in the Discord Developer Portal
-    (Bot → Privileged Gateway Intents). Without it the bot can still run when
-    `AUTO_INVITE=false` and no default role is configured — no privileged intents are
-    needed then.
-  - To assign a role on join (`USER_DEFAULT_DISCORD_ROLE_ID`), the bot needs
-    `Manage Roles` and its role must sit above that role.
-  - To hide the invites channel from members after signup, the bot needs `Manage Channels`
-    on that channel **and its highest role must be above the member's highest role** (a
-    member with no roles only has `@everyone`, which any bot role is above — but a member
-    with a role placed higher than the bot's role cannot be managed; `Administrator`
-    bypasses overwrites entirely).
+## Quick start (Docker Compose / Dockge)
 
-## Deploy
+Configuration lives in the Web UI; `.env` only holds a few bootstrap values. The
+container boots the UI first on port
+[**8701**](https://en.wikipedia.org/wiki/8701), then the 8-step setup wizard collects
+your Discord and media-stack settings and starts the bot in-process.
 
-The repo ships a small image (Python 3.12 + `discord.py`, code is **not** baked in):
+`compose.yaml` in this repo is Dockge-ready:
 
-```
-ghcr.io/mrccodes/discord-invite-bot:latest
+```yaml
+services:
+  usherr:
+    image: ghcr.io/mrccodes/usherr:latest
+    container_name: usherr
+    restart: unless-stopped
+    user: "568:568"
+    ports:
+      - "${WEB_UI_PORT:-8701}:${WEB_UI_PORT:-8701}"
+    env_file: .env
+    volumes:
+      - ${DATA_PATH:-./data}:/data
 ```
 
-The GitHub Actions workflow (`.github/workflows/build.yml`) builds `linux/amd64` +
-`linux/arm64` on every push to `main` or manual dispatch, tagged `:latest` and `:<sha>`.
-The package is private by default — either make it public in the package settings or
-`docker login ghcr.io` on the host with a `read:packages` token.
+1. Create the data directory and give it to UID/GID `568` (or change `user:` in your
+   copy of `compose.yaml` to the directory owner). `DATA_PATH` is read by Compose
+   only and defaults to `./data`; inside the container the volume is always `/data`.
 
-Layout on the host (adjust paths to taste):
+   ```bash
+   mkdir -p /srv/usherr/data
+   sudo chown 568:568 /srv/usherr/data
+   ```
 
-```
-/path/to/discord-invite-bot/
-  bot.py              # mount read-only at /app/bot.py
-  data/               # mount at /data; only writable path (state.json lives here)
-```
+2. Copy `compose.yaml` and `.env.example` into your stack directory, rename
+   `.env.example` to `.env`, and set `DATA_PATH` if needed. Optionally add
+   `USHURR_ENCRYPTION_KEY` — **exactly 32 characters** from the base64 alphabet
+   (`A-Za-z0-9+/=` or URL-safe `-_`). There is no default key and no key file; the
+   wizard's **Generate a 32-character key** helper displays a candidate to paste
+   into `.env` yourself. Without it, secrets are stored in plaintext and the UI
+   warns; you can add it later and encrypt existing secrets with one click.
+3. If the published GHCR package is private, make it public or run
+   `docker login ghcr.io` with a `read:packages` token.
+4. Start the stack (or click **Deploy** in Dockge) and open `http://<host>:8701`:
 
-Copy `compose.yaml` + `.env` into your stack directory (e.g. a Dockge stack), fill in `.env`,
-and deploy. Build it yourself instead with:
+   ```bash
+   docker compose up -d
+   docker compose logs -f usherr
+   ```
 
-```bash
-docker build -t discord-invite-bot .
-```
+5. Complete the setup wizard and click **Finish Setup & Start Bot**. Optional
+   validation without starting the bot:
+   `docker compose run --rm usherr --check-config`.
 
-or run without Docker: Python 3.12 + `pip install "discord.py>=2.4,<3"` then
-`python3 bot.py` with the same env vars.
+### TrueNAS SCALE 25.10 (Goldeye)
 
-## Configuration
+TrueNAS SCALE 25.10 (**Goldeye**) runs Docker stacks on ZFS and redesigned the
+**Datasets** and **Storage Dashboard** screens. Scope usherr's data to its own
+dataset so permissions, snapshots and replication stay isolated. Keep `/data` on
+**local ZFS**, never on an SMB/NFS share — SQLite WAL mode is unreliable on network
+filesystems.
 
-All configuration is via environment variables; `.env` in this repo is the blank template.
-Values marked **required** must be set.
+1. **Create the dataset.** In **Storage → Datasets → Add Dataset**, create
+   `tank/apps/usherr/data` and choose the **Apps** dataset preset (recommended). The
+   **Apps** preset creates an NFSv4 ACL (Passthrough) with an ACE granting **modify
+   control to group 568 (Apps)**; **Generic** creates POSIX Unix permissions (755).
+   TrueNAS recommends separate datasets for application data. The hidden `ix-apps`
+   dataset is internal Docker storage — do not modify or share it.
+2. **Set ownership.** TrueNAS SCALE's built-in `apps` user/group is **UID/GID 568**,
+   which matches `user: "568:568"`. Select the dataset → **Permissions** widget →
+   **Edit** (opens the ACL Editor for NFSv4 or the Unix Permissions Editor for POSIX).
+   Set Owner and Owner Group to `apps` (568) with **Apply Owner** / **Apply Group**
+   (apply recursively). On an **Apps** preset dataset, group 568 already has a Modify
+   ACE.
+3. **Install via YAML (recommended on 25.10).** In **Apps → Discover**, open the
+   three-dot menu next to **Custom App** and choose **Install via YAML**. Enter a name
+   that is lowercase alphanumeric, starts with a letter and may contain hyphens inside
+   (for example `usherr`), then paste Compose YAML starting with `services:` or
+   `name:`:
 
-| Variable | Required | Default | Description |
-| --- | --- | --- | --- |
-| `DISCORD_TOKEN` | yes | — | Discord bot token |
-| `GUILD_ID` | recommended | — | Guild (server) ID to sync slash commands to. Without it commands sync globally and can take up to an hour to appear |
-| `INVITES_CHANNEL_ID` | no | any channel | If set, `/invite` only works in this channel |
-| `HIDE_INVITE_CHANNEL` | no | `true` | After a successful mapping, deny `View Channel` on `INVITES_CHANNEL_ID` for that member |
-| `AUTO_INVITE` | no | `true` | DM an invite automatically when a new member joins the server (requires Server Members Intent) |
-| `USER_DEFAULT_DISCORD_ROLE_ID` | no | — | Role ID given to every new member on join (e.g. `Viewer`); applied on join regardless of `AUTO_INVITE`. Requires Manage Roles + Server Members Intent |
-| `ALLOWED_ROLE_IDS` | no | everyone | Comma-separated role IDs allowed to run `/invite` |
-| `ADMIN_CHANNEL_ID` | no | off | Channel for mapping success/failure notifications |
-| `WIZARR_URL` | yes | — | Internal base URL of Wizarr (what the bot calls, e.g. `http://<host>:5690`) |
-| `WIZARR_PUBLIC_URL` | yes | — | Public base URL guests open (the bot prefixes it to the invitation path) |
-| `WIZARR_API_KEY` | yes | — | Wizarr API key (Wizarr → Settings → API Keys) |
-| `WIZARR_SERVER_IDS` | yes | — | Comma-separated Wizarr media server IDs (`GET /api/servers`) |
-| `WIZARR_LIBRARY_IDS` | no | server defaults | Comma-separated Wizarr library IDs to restrict invites to |
-| `WIZARR_EXPIRES_DAYS` | no | `1` | Invitation link expiry in days: `1`, `7`, `30` or `null` |
-| `WIZARR_DURATION` | no | `unlimited` | How long the account keeps access: `unlimited` or a number of days as a string |
-| `WIZARR_ALLOW_DOWNLOADS` | no | `false` | Allow downloads for invited users |
-| `WIZARR_ALLOW_LIVE_TV` | no | `false` | Allow Live TV for invited users |
-| `JELLYFIN_URL` | yes | — | Internal base URL of Jellyfin |
-| `JELLYFIN_API_KEY` | yes | — | Jellyfin admin API key |
-| `SEERR_URL` | yes | — | Internal base URL of Seerr |
-| `SEERR_API_KEY` | yes | — | Seerr admin API key |
-| `QUESTORR_URL` | yes | — | Internal base URL of Questorr |
-| `QUESTORR_USERNAME` | yes | — | Questorr dashboard admin username |
-| `QUESTORR_PASSWORD` | yes | — | Questorr dashboard admin password |
-| `POLL_INTERVAL` | no | `30` | Seconds between Wizarr polls (minimum 10) |
-| `DATA_DIR` | no | `/data` | Where `state.json` is stored |
+   ```yaml
+   services:
+     usherr:
+       image: ghcr.io/mrccodes/usherr:latest
+       container_name: usherr
+       restart: unless-stopped
+       user: "568:568"
+       ports:
+         - "8701:8701"
+       environment:
+         WEB_UI_PORT: "8701"
+         DATA_DIR: /data
+         # USHURR_ENCRYPTION_KEY: "replace-with-32-char-base64-key"
+       volumes:
+         - /mnt/tank/apps/usherr/data:/data
+   ```
 
-Required env vars that are missing abort the bot at startup with a list of what's missing.
+   `env_file:` cannot be used with Install via YAML — put bootstrap variables inline
+   under `environment:`. TrueNAS validates basic YAML syntax but **not** host paths or
+   ports; a wrong `/mnt/...` path silently creates an empty folder, so double-check
+   the `volumes:` host path. If the published GHCR package is private, make it public
+   or run `docker login ghcr.io` from the shell first.
+4. **Set permissions from the shell (optional).** From **System Settings → Shell**
+   (or SSH), the directory must exist and be writable before starting the stack:
 
-### Where to get things
+   ```bash
+   DATASET=/mnt/tank/apps/usherr/data
+   mkdir -p "$DATASET"
+   chown -R 568:568 "$DATASET"
+   chmod 700 "$DATASET"
+   getfacl "$DATASET"
+   ```
 
-- **Discord IDs** (guild, channel, role): enable Developer Mode in Discord
-  (User Settings → Advanced), then right-click → Copy Server ID / Copy Channel ID /
-  Copy Role ID.
-- **Wizarr API key**: Wizarr admin → Settings → API Keys.
-- **Wizarr server / library IDs**: `GET {WIZARR_URL}/api/servers` and
-  `GET {WIZARR_URL}/api/libraries` with header `X-API-Key: <key>`.
-- **Questorr**: the bot logs in with the single dashboard admin account and caches the
-  7-day cookie, re-logging in on 401/403.
+   On an **Apps (NFSv4)** dataset, inherited ACL entries can override `chown`/`chmod`,
+   so prefer the Permissions UI ACL Editor or strip ACLs in the UI before running
+   `chown`. `setfacl -b` is for POSIX/Generic datasets only, not NFSv4.
+5. **Alternative: Custom App wizard.** **Apps → Discover → Custom App**: use image
+   `ghcr.io/mrccodes/usherr:latest`, Run As user `568` / group `568`, **Storage
+   Configuration** → **Host Path** `/mnt/tank/apps/usherr/data` mounted to `/data`
+   with **Enable ACL** adding ACE entries for UID/GID 568 (TrueNAS notes that mounting
+   a host path does not automatically set permissions), port `8701` → `8701`, and
+   individual environment variables `WEB_UI_PORT=8701`, `DATA_DIR=/data` and
+   optionally `USHURR_ENCRYPTION_KEY` (the Custom App wizard takes individual
+   variables rather than `env_file: .env`).
+6. **Alternative: Dockge.** Dockge still works if installed. Paste `compose.yaml`
+   and `.env` into a stack whose stack directory lives on the ZFS dataset, and set
+   `DATA_PATH` to an **absolute host path** such as `/mnt/tank/apps/usherr/data` —
+   Dockge's working directory is the stack folder, so relative `./data` can end up in
+   the wrong place.
+7. **Ports.** The TrueNAS GUI uses ports 80/443, so `8701` is normally free. Some
+   media stacks use `8701` as an alternative qBittorrent Web UI port; if it is taken,
+   set `WEB_UI_PORT` to a free port (and both sides of `ports:` in Install via YAML,
+   for example `"8702:8702"` with `WEB_UI_PORT: "8702"`).
+8. **Snapshots and backups.** Create snapshots with **Data Protection → Periodic
+   Snapshot Tasks** for the usherr dataset. Snapshots capture `usherr.db`, which is
+   secret-bearing (Discord IDs, webhook header templates). Stop the container briefly
+   before a snapshot for a guaranteed consistent SQLite WAL state, and restrict
+   access to replicated snapshots. Back up `USHURR_ENCRYPTION_KEY` **separately** from
+   the dataset — without it, encrypted secrets cannot be decrypted. TrueNAS SCALE
+   25.10's automatic apps pool migration applies to `ix-apps` (internal Docker
+   storage) and does not move your separate data dataset, but re-check the host path
+   after a pool migration.
+
+### Bootstrap environment variables
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `WEB_UI_PORT` | `8701` | Web UI listen port; Compose publishes it on the same port. |
+| `USHURR_ENCRYPTION_KEY` | unset | Optional 32-character base64-alphabet key for AES-256-GCM encryption at rest. No default, no key file. |
+| `DATA_DIR` | `/data` | Directory for `usherr.db` and legacy `state.json` import. |
+| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. |
+
+`DATA_PATH` is Compose-only. Everything else — Discord, Wizarr, Jellyfin, Seerr,
+Questorr, onboarding rules, webhooks, security — is configured in the Web UI. Full
+operator documentation is in the UI under **Documentation** (`/docs`).
+
+## Discord requirements
+
+Create and invite the bot in the Discord Developer Portal:
+
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications)
+   → **New Application**, name it `usherr`, and create it.
+2. Open the **Bot** tab → set the bot username to `usherr` → **Reset Token** and
+   **Copy** the token → paste it into **Setup → Discord → Discord Bot Token**.
+   Treat the token like a password; reset it if it leaks.
+3. Open **OAuth2 → URL Generator** → select the scopes `bot` and
+   `applications.commands` → select the bot permissions:
+   - **Manage Roles** (assign the onboarding role, then swap to the member role
+     after mapping; the bot's highest role must sit **above** both roles)
+   - **Kick Members** for `/kick`
+   - **View Channels** and **Send Messages**
+   - **Manage Channels** only while using the legacy `HIDE_INVITE_CHANNEL`
+     compatibility mode
+
+   Open the generated URL and click **Add to Server** to invite the bot.
+4. Open **Bot → Privileged Gateway Intents** and enable **Server Members Intent**.
+   It is required for startup, member events, auto-invite and blocklist rejoin
+   detection.
+5. In the Web UI, click **Setup → Discord → Check guild access & permissions**
+   (or the equivalent check on the Discord settings page). It verifies the token,
+   guild membership, slash-command scope and required permissions, and shows an
+   **Invite / re-invite bot to your server** link if anything needs fixing.
+
+Common errors:
+
+- **401 Unauthorized** — the bot token is wrong or stale. Copy a fresh token from
+  Developer Portal → your app → **Bot** → **Reset Token** and paste it in
+  **Setup → Discord**.
+- **403 / 50001 Missing Access** during slash-command sync — the bot is not in the
+  configured guild, or it was invited without the `applications.commands` scope.
+  Use **Check guild access & permissions** and re-invite with both `bot` and
+  `applications.commands` scopes.
+
+Other requirements:
+
+- Members must allow DMs from server members to receive invite links and notices.
+- Admin commands default to **Manage Server** (`default_permissions`), adjustable in
+  Server Settings → Integrations.
+
+The media stack expects Wizarr connected to Jellyfin, plus Seerr and Questorr; keys
+and connection tests are covered in the setup wizard and `/docs/setup-walkthrough`.
 
 ## Commands
 
-| Command | Who | What |
+All commands are guild-only and respond ephemerally. Full semantics are in the UI
+docs at `/docs/commands`.
+
+| Command | Who can run it | What it does |
 | --- | --- | --- |
-| `/invite` | members (in `INVITES_CHANNEL_ID` if set, with `ALLOWED_ROLE_IDS` if set) | Creates a single-use Wizarr invite and DMs the link |
-| `/link-existing member seerr_user` | admins (Discord default: Manage Server; adjust in Server Settings → Integrations) | Links a Discord member to an **existing** Seerr user without an invite: matches `seerr_user` by numeric Seerr id or exact (case-insensitive) Seerr username / display name / email via Questorr's `/api/seerr-users`, writes the Questorr mapping, marks the record `mapped` (`source: "manual"`), deletes any unused pending Wizarr invite, hides the invites channel, DMs the member and notes it in the admin channel. No-op for bots / members outside the guild. |
+| `/invite [user]` | Everyone (self-serve, gated); with `user`: Manage Server (default) | Send a personal invite link (or invite another member as an admin). |
+| `/link-existing member seerr_user` | Manage Server (default) | Link a member to an existing Seerr user without an invite; swaps roles. |
+| `/kick member [reason] [confirm]` | Manage Server (default) | Preview unless `confirm:true`; full offboarding and blocklist. |
+| `/suspend member duration [reason]` | Manage Server (default) | Disable Jellyfin access until the duration elapses. |
+| `/unsuspend member` | Manage Server (default) | End a suspension early and reconcile access. |
+| `/guestpass member duration [reason]` | Manage Server (default) | Grant temporary access (invite, pending invite replacement, or expiry on an existing account). |
+| `/unblock member` | Manage Server (default) | Remove a blocklist entry (accounts are not restored). |
 
-## Behaviour
+## Upgrading from the original bot (`main`)
 
-- **One active invite per Discord user**: running `/invite` again re-DMs the same pending
-  link instead of minting another.
-- If the stored invite was used but the mapping hasn't finished, `/invite` says so and the
-  poll keeps retrying. Once mapped, `/invite` refuses with "already set up".
-- If a DM can't be delivered (DMs closed), the freshly created Wizarr invitation is deleted
-  and the user is told to enable DMs.
-- Expired invitations are marked `expired`; the next `/invite` issues a fresh one.
-- Mapping failures retry every poll; after 3 failed attempts the admin channel is notified
-  once for that user.
-- Invitation `label` is `discord:<user id> (<username>)` so invites can be traced in Wizarr.
-- **Auto-invite**: with `AUTO_INVITE=true`, a new member joining the server gets the same
-  single-use invite DM automatically (the bot requests the Server Members Intent only when
-  this is on, so `AUTO_INVITE=false` works without enabling it in the Developer Portal).
-  Bots, other guilds, and users who already have a `mapped` or `used` record are skipped; a
-  still-pending invite is re-sent rather than duplicated. If the new member has DMs closed,
-  the invite is cleaned up and the admin channel gets a note that they can run `/invite`
-  once DMs are open. The `/invite` channel/role restrictions don't apply to auto-invites.
-- Records carry `source: "command" | "auto" | "manual"` in `state.json`.
-- **Existing users without needing an invite**: use `/link-existing` (see Commands) — it skips Wizarr entirely, only needs the Seerr account to already exist (they log into Seerr once, or the admin imported them).
-- **Hiding the invite channel**: after the mapping succeeds the bot adds a member-specific
-  channel permission overwrite denying `View Channel` on `INVITES_CHANNEL_ID` (so no webhook
-  or manual step is needed — it's a normal Discord REST call). It requires the bot to have
-  `Manage Channels` on that channel and a role above the member's highest role; users with
-  `Administrator` bypass channel overwrites anyway. If this fails it is non-fatal: the
-  mapping still completes and the admin channel is alerted. On startup the bot also retries
-  hiding for any `mapped` record whose `channel_hidden` isn't `true` yet, so fixing
-  permissions or setting `INVITES_CHANNEL_ID` later applies on the next restart.
-  `HIDE_INVITE_CHANNEL`/`INVITES_CHANNEL_ID` empty means nothing is hidden, and `/invite`
-  works in every channel. Discord only allows a bot to edit overwrites for members whose
-  highest role is below the bot's highest role, so put the bot's role above the default
-  role / any member roles it should be able to manage.
-- **Default role on join**: if `USER_DEFAULT_DISCORD_ROLE_ID` is set, every new (non-bot)
-  member is given that role the moment they join — independent of `AUTO_INVITE`. This runs
-  before the auto-invite logic and also fires for members who join while `AUTO_INVITE` is
-  off. Failures (missing `Manage Roles`, role above the bot) are logged and reported to the
-  admin channel.
+- Original `bot.py` + `.env` variable names are read **once** to seed the settings table and pre-fill the UI; UI-saved values are never overwritten by env.
+- Existing `state.json` is imported automatically into SQLite and renamed `state.json.migrated`.
+- `HIDE_INVITE_CHANNEL` is only a one-time upgrade seed (main defaulted it to `true`;
+  if unset or `true` with `INVITES_CHANNEL_ID` set, channel hiding is preserved).
+  Neither it nor `HIDE_CHANNELS_AFTER_ONBOARDING` is a supported v2 setting; the UI
+  offers a one-click switch to role-based channel access.
+- Webhooks live in the database and are managed on `/webhooks`; there is no YAML config file.
+- Encryption is opt-in via `USHURR_ENCRYPTION_KEY`; existing secrets can be encrypted with one click.
+- Renaming the GitHub repo / publishing the new GHCR image path is a manual action. Details are in the UI docs at `/docs/upgrade`.
+- On TrueNAS SCALE 25.10 (Goldeye), keep the same ZFS dataset and stop the container before snapshotting or upgrading. 25.10's automatic apps pool migration affects `ix-apps`, not your separate data dataset — re-check the host path after a pool migration.
 
-State is a single JSON file, `$DATA_DIR/state.json`, one record per Discord user
-(`pending` → `used` → `mapped`, or `expired`).
+## Releases and versioning
 
-## Notes and caveats
+The version is defined once in `src/usherr/__init__.py` (`__version__`);
+`pyproject.toml` reads it via hatchling (`dynamic = ["version"]`), so the wheel,
+`usherr --version`, startup logs and `/api/system/status` always agree.
 
-- **Questorr's `/api/user-mappings` and `/api/seerr-users` are Questorr's internal dashboard
-  API** (cookie JWT from `/api/auth/login`), not a documented versioned API. If a Questorr
-  update changes them, mapping fails — `state.json` keeps retrying and the admin channel is
-  alerted. Pin your Questorr image tag.
-- Seerr's import payload field is `jellyfinUserIds` (not `jellyfinIds`, a known docs typo).
-- Jellyfin is queried with `Authorization: MediaBrowser Token="<api key>"`; the legacy
-  `X-Emby-Token` header returns 401 on Jellyfin 10.11+ / 12.
-- Wizarr's invitation API currently returns `used_by` as the ORM repr (`"<User 6>"`) instead
-  of the username; the bot resolves the numeric id via `GET /api/users` before looking the
-  user up in Jellyfin. A plain username in `used_by` is used as-is.
-- Wizarr's invitation `url` from the API is a path (`/j/<code>`), so the bot prefixes
-  `WIZARR_PUBLIC_URL`.
-- Deleting `state.json` makes the bot forget existing invite/mapping tracking; mappings
-  already stored in Questorr and users in Seerr/Jellyfin are unaffected.
-- No privileged Discord intents are used (`Intents(guilds=True)` only).
+- **Pull requests / feature branches:** CI only (tests, coverage gate, lint, mypy,
+  frontend build/tests, `uv build`, Docker build sanity). Nothing is published.
+- **Push to `main`:** CI + rolling multi-arch GHCR image tagged `:latest` and
+  `:<sha>`. No semver tags and **no GitHub Release** — this keeps Dockge's `:latest`
+  up to date and gives a per-commit rollback tag. `:latest` is **only** moved by `main`.
+- **Push a `vX.Y.Z` tag:** CI + immutable semver image tagged `:X.Y.Z`, `:X.Y`, `:X`,
+  `:<sha>` (does **not** move `:latest`) **and** a GitHub Release with generated notes
+  plus the `.whl`/`.tar.gz` artifacts attached. The release job checks that the tag
+  matches `__version__`. Pre-release tags like `v2.0.0-rc.1` publish only
+  `:2.0.0-rc.1` and `:<sha>` (plus a prerelease GitHub Release).
+
+To cut a release: update `CHANGELOG.md`, bump `__version__` (e.g. `2.0.1`), commit,
+then tag and push the tag (`git tag v2.0.1 && git push origin v2.0.1`). You can tag
+and test a release candidate from a feature branch before merging to `main` and
+moving `:latest`. No PyPI publishing is configured; distribution is the GHCR image
+and GitHub Release assets.
+
+## Credits
+
+Thanks to [@Gasi-Code](https://github.com/Gasi-Code) for recommending the generic
+outbound webhook feature that became usherr's VPN onboarding/offboarding support.
+
+## Contributing & translations
+
+Found a bug? [Open an issue](https://github.com/mrccodes/usherr/issues)
+with your version, deploy method, steps to reproduce, and redacted logs. Pull requests
+are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the short version (branch from
+`usherr`, run the checks, keep PRs focused).
+
+Want to help in another language? usherr ships English only today and we prefer
+**human-written translations** (no raw machine-translated dumps or AI-generated language
+packs). See the
+**Translate** page in the Web UI (`/translate`) or
+[translations.md](src/usherr/webui/docs/translations.md).
+
+## Development and tests
+
+Requires Python 3.12 with [uv](https://docs.astral.sh/uv/) and Node 22 with npm for
+the Web UI. Operator documentation lives inside the app under **Documentation**
+(`/docs`, UI docs are in `src/usherr/webui/docs/`). The built SPA is bundled in
+`src/usherr/webui/static/`; rebuild it from `frontend/` after frontend changes.
+
+```bash
+uv sync --frozen
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy src
+uv run pytest --cov=usherr --cov-fail-under=85
+uv build
+
+cd frontend
+npm ci
+npm test
+npm run build
+```
