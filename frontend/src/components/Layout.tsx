@@ -88,7 +88,7 @@ export function Layout() {
       </a>
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`} aria-label="Main navigation">
         <div className="sidebar-brand">
-          <div className="brand-mark" aria-hidden="true">U</div>
+          <img src="/usherr-icon.png" alt="" className="brand-mark" aria-hidden="true" />
           <div>
             <strong>usherr</strong>
             <span className="brand-sub">Media access, in order.</span>
@@ -109,9 +109,7 @@ export function Layout() {
           ))}
         </nav>
         <div className="sidebar-footer">
-          <span className="port-hint" title="Usher's 2001 album 8701 inspired the default Web UI port.">
-            Default port 8701
-          </span>
+          <span className="port-hint">Default port 8701</span>
           {session?.authenticated && (
             <button type="button" className="btn btn-ghost btn-small" onClick={() => void logout()}>
               Sign out
@@ -138,10 +136,7 @@ export function Layout() {
               <span className={`status-dot ${botRunning ? "status-dot-on" : ""}`} aria-hidden="true" />
               {botLabel}
             </span>
-            <span
-              className="badge badge-muted mono"
-              title="Web UI port. Default 8701 — a nod to Usher's 2001 album 8701."
-            >
+            <span className="badge badge-muted mono">
               {port === 8701 ? "Port 8701" : `Port ${port} (default 8701)`}
             </span>
             <span className={`badge ${encryptionOn(status) ? "badge-success" : "badge-warn"}`}>

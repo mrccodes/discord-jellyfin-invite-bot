@@ -1,5 +1,9 @@
 # usherr
 
+<p align="center">
+  <img src="assets/usherr.png" alt="usherr icon" width="128" />
+</p>
+
 usherr is a Discord bot that manages the full lifecycle of media-server access for a
 single server: self-serve, admin, auto-invited and guest-pass onboarding through the
 **Wizarr → Jellyfin → Seerr → Questorr** chain, admin lifecycle controls (kick,

@@ -918,8 +918,17 @@ export default function SetupPage() {
                   <h3>Data & imports</h3>
                   <p className="muted">
                     Data directory is set by <code>DATA_DIR</code> (default <code>/data</code>).
-                    The Web UI listens on port <strong>8701</strong> by default (
-                    <code>WEB_UI_PORT</code>). Usher's 2001 album is also called 8701. 💜
+                    The Web UI listens on port{" "}
+                    <strong>
+                      <a
+                        href="https://en.wikipedia.org/wiki/8701"
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        8701
+                      </a>
+                    </strong>{" "}
+                    by default (<code>WEB_UI_PORT</code>).
                   </p>
                   <h4>Environment import</h4>
                   {envSeeded.length > 0 ? (
