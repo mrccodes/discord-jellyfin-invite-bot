@@ -45,8 +45,20 @@ describe("Documentation rendering", () => {
       if (request.method === "GET" && request.path === "/api/docs") {
         return {
           body: [
-            { slug: "index", title: "Docs Home", section: "Getting Started" },
-            { slug: "commands", title: "Commands", section: "Reference" },
+            {
+              slug: "index",
+              title: "Docs Home",
+              section: "Getting Started",
+              lang: "en",
+              base: "index",
+            },
+            {
+              slug: "commands",
+              title: "Commands",
+              section: "Reference",
+              lang: "en",
+              base: "commands",
+            },
           ],
         };
       }
@@ -110,7 +122,17 @@ describe("Documentation rendering", () => {
   it("ignores a malformed URL fragment without crashing", async () => {
     mockFetch((request) => {
       if (request.method === "GET" && request.path === "/api/docs") {
-        return { body: [{ slug: "index", title: "Docs Home", section: "Getting Started" }] };
+        return {
+          body: [
+            {
+              slug: "index",
+              title: "Docs Home",
+              section: "Getting Started",
+              lang: "en",
+              base: "index",
+            },
+          ],
+        };
       }
       if (request.method === "GET" && request.path === "/api/docs/index") {
         return { body: { title: "Docs Home", markdown: INDEX_MARKDOWN } };
@@ -161,7 +183,15 @@ describe("Documentation rendering", () => {
 
     await act(async () => {
       resolveDocs({
-        body: [{ slug: "webhooks", title: "Webhooks", section: "Reference" }],
+        body: [
+          {
+            slug: "webhooks",
+            title: "Webhooks",
+            section: "Reference",
+            lang: "en",
+            base: "webhooks",
+          },
+        ],
       });
     });
 

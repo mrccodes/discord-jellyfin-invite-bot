@@ -92,6 +92,8 @@ class DocIndexItem(BaseModel):
     slug: str
     title: str
     section: str
+    lang: str
+    base: str
 
 
 class DocContent(BaseModel):

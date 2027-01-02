@@ -18,7 +18,9 @@ from typing import Annotated, Any
 
 from fastapi import Header, HTTPException, Request, Response
 
+from ..i18n import translate
 from ..state import Repository
+from .routers import request_locale
 
 log = logging.getLogger("usherr.webui.auth")
 
@@ -103,17 +105,31 @@ class BootstrapConflictError(ValueError):
     """Raised when the first-admin bootstrap is already complete."""
 
 
-def validate_username(username: Any) -> str:
+def validate_username(username: Any, locale: str = "en") -> str:
     if not isinstance(username, str) or not USERNAME_RE.fullmatch(username):
         raise ValueError(
-            "Username must be 2-32 characters and contain only letters, digits, '.', '_' or '-'"
+            translate(
+                "api.auth.usernameInvalid",
+                locale=locale or "en",
+                default=(
+                    "Username must be 2-32 characters and contain only letters, "
+                    "digits, '.', '_' or '-'"
+                ),
+            )
         )
     return username
 
 
-def validate_password(password: Any) -> str:
+def validate_password(password: Any, locale: str = "en") -> str:
     if not isinstance(password, str) or len(password) < MIN_PASSWORD_LENGTH:
-        raise ValueError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+        raise ValueError(
+            translate(
+                "api.auth.passwordTooShort",
+                locale=locale or "en",
+                default="Password must be at least {{min}} characters",
+                min=MIN_PASSWORD_LENGTH,
+            )
+        )
     return password
 
 
@@ -187,9 +203,11 @@ class SessionManager:
         updated = await self.repo.update_webui_user(int(row["id"]), last_login_at=_iso(_now()))
         return public_user(updated or row)
 
-    async def create_admin(self, username: str, password: str) -> dict[str, Any]:
-        clean_username = validate_username(username)
-        clean_password = validate_password(password)
+    async def create_admin(
+        self, username: str, password: str, locale: str = "en"
+    ) -> dict[str, Any]:
+        clean_username = validate_username(username, locale=locale)
+        clean_password = validate_password(password, locale=locale)
         try:
             row = await self.repo.create_first_webui_user(
                 clean_username,
@@ -198,7 +216,13 @@ class SessionManager:
                 is_admin=True,
             )
         except sqlite3.IntegrityError as exc:
-            raise ValueError("username already exists") from exc
+            raise ValueError(
+                translate(
+                    "api.auth.usernameExists",
+                    locale=locale or "en",
+                    default="username already exists",
+                )
+            ) from exc
         if row is None:
             raise BootstrapConflictError("already bootstrapped")
         log.info("created initial Web UI admin user '%s'", clean_username)
@@ -358,7 +382,14 @@ def _session_manager(request: Request) -> SessionManager:
     runtime: Any = request.app.state.runtime
     manager: SessionManager | None = getattr(runtime, "session_manager", None)
     if manager is None:
-        raise HTTPException(status_code=500, detail="Session manager is not available")
+        raise HTTPException(
+            status_code=500,
+            detail=translate(
+                "api.auth.sessionManagerUnavailable",
+                locale=request_locale(request),
+                default="Session manager is not available",
+            ),
+        )
     return manager
 
 
@@ -376,7 +407,14 @@ async def require_auth(request: Request) -> dict[str, Any]:
     manager = _session_manager(request)
     session = await manager.get_current(request)
     if session is None:
-        raise HTTPException(status_code=401, detail="Authentication required")
+        raise HTTPException(
+            status_code=401,
+            detail=translate(
+                "api.auth.authenticationRequired",
+                locale=request_locale(request),
+                default="Authentication required",
+            ),
+        )
     request.state.auth = session
     return session
 
@@ -389,7 +427,14 @@ def require_permission(
     async def dependency(request: Request) -> dict[str, Any]:
         session = await require_auth(request)
         if not has_permission(session["user"], permission):
-            raise HTTPException(status_code=403, detail="Insufficient permissions")
+            raise HTTPException(
+                status_code=403,
+                detail=translate(
+                    "api.auth.insufficientPermissions",
+                    locale=request_locale(request),
+                    default="Insufficient permissions",
+                ),
+            )
         return session
 
     dependency.__name__ = f"require_permission_{permission.replace(':', '_')}"
@@ -405,7 +450,14 @@ async def require_csrf(
     manager = _session_manager(request)
     sid = str(session["sid"])
     if not manager.check_csrf(sid, x_csrf_token):
-        raise HTTPException(status_code=403, detail="Invalid CSRF token")
+        raise HTTPException(
+            status_code=403,
+            detail=translate(
+                "api.auth.invalidCsrf",
+                locale=request_locale(request),
+                default="Invalid CSRF token",
+            ),
+        )
     return sid
 
 

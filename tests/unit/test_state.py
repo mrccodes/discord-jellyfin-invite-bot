@@ -1131,8 +1131,8 @@ async def test_schema_v2_migration_from_v1_preserves_data(tmp_path: Path) -> Non
             versions = [int(row[0]) for row in await cursor.fetchall()]
             cursor = await conn.execute("PRAGMA table_info(users)")
             user_columns = {row[1] for row in await cursor.fetchall()}
-        assert versions == [1, 2, 3]
-        assert {"role_swapped", "channel_hidden"} <= user_columns
+        assert versions == [1, 2, 3, 4]
+        assert {"role_swapped", "channel_hidden", "locale"} <= user_columns
         assert {"settings", "webhooks", "webui_users", "webui_sessions"} <= (
             await _table_names(repo)
         )
@@ -1140,6 +1140,77 @@ async def test_schema_v2_migration_from_v1_preserves_data(tmp_path: Path) -> Non
         assert user is not None
         assert user["status"] == "mapped"
         assert user["role_swapped"] is None
+    finally:
+        await repo.close()
+
+
+async def test_schema_v4_migration_adds_nullable_user_locale(tmp_path: Path) -> None:
+    db_path = tmp_path / "v3.db"
+    connection = await aiosqlite.connect(db_path)
+    await connection.execute(
+        "CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+    )
+    for version, statements in MIGRATIONS[:3]:
+        for statement in statements:
+            await connection.execute(statement)
+        await connection.execute(
+            "INSERT INTO schema_version (version, applied_at) VALUES (?, ?)",
+            (version, "2026-01-01T00:00:00+00:00"),
+        )
+    await connection.execute(
+        "INSERT INTO users (discord_user_id, status, created_at) "
+        "VALUES ('1', 'mapped', '2026-01-01T00:00:00+00:00')"
+    )
+    await connection.commit()
+    await connection.close()
+
+    repo = Repository(db_path)
+    await repo.initialize()
+    await repo.initialize()
+    try:
+        async with repo.read() as conn:
+            cursor = await conn.execute("SELECT version FROM schema_version ORDER BY version")
+            versions = [int(row[0]) for row in await cursor.fetchall()]
+            cursor = await conn.execute("PRAGMA table_info(users)")
+            user_columns = {row[1] for row in await cursor.fetchall()}
+        assert versions == [1, 2, 3, 4]
+        assert "locale" in user_columns
+        user = await repo.get_user("1")
+        assert user is not None
+        assert user["locale"] is None
+        assert await repo.set_user_locale("1", "de-DE") is True
+        updated = await repo.get_user("1")
+        assert updated is not None and updated["locale"] == "de-DE"
+    finally:
+        await repo.close()
+
+
+async def test_set_user_locale_updates_only_existing_changed_rows(settings) -> None:
+    repo = Repository(settings.state_path)
+    await repo.initialize()
+    try:
+        await repo.upsert_user(discord_user_id="1", status="pending")
+        user = await repo.get_user("1")
+        assert user is not None
+        assert user["locale"] is None
+
+        assert await repo.set_user_locale("1", "  de-DE  ") is True
+        updated = await repo.get_user("1")
+        assert updated is not None and updated["locale"] == "de-DE"
+
+        # Same value: no update, no error.
+        assert await repo.set_user_locale("1", "de-DE") is False
+
+        # Missing user: UPDATE-only helper must not create a row.
+        assert await repo.set_user_locale("missing", "de-DE") is False
+        assert await repo.get_user("missing") is None
+        assert [row["discord_user_id"] for row in await repo.list_users()] == ["1"]
+
+        # Empty or non-string locales are ignored without raising.
+        assert await repo.set_user_locale("1", "   ") is False
+        assert await repo.set_user_locale("1", None) is False
+        current = await repo.get_user("1")
+        assert current is not None and current["locale"] == "de-DE"
     finally:
         await repo.close()
 

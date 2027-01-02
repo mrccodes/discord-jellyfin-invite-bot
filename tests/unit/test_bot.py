@@ -238,6 +238,37 @@ async def test_setup_hook_syncs_globally_when_no_guild_id(make_settings, monkeyp
     deps.scheduler.start.assert_called_once()
 
 
+async def test_setup_hook_registers_catalog_translator_before_sync(
+    make_settings, monkeypatch
+) -> None:
+    settings = make_settings(discord_locale="de-DE")
+    bot, _ = _prepare_bot(monkeypatch, settings)
+    order: list[str] = []
+    translator_ctor = MagicMock(return_value=MagicMock(name="translator"))
+    monkeypatch.setattr(bot_module, "CatalogTranslator", translator_ctor)
+
+    async def fake_set_translator(translator) -> None:
+        order.append("set_translator")
+
+    def fake_copy_global_to(*args, **kwargs) -> None:
+        order.append("copy_global_to")
+
+    async def fake_sync(*args, **kwargs) -> list:
+        order.append("sync")
+        return []
+
+    monkeypatch.setattr(bot.tree, "set_translator", fake_set_translator)
+    monkeypatch.setattr(bot.tree, "copy_global_to", fake_copy_global_to)
+    monkeypatch.setattr(bot.tree, "sync", fake_sync)
+
+    await bot.setup_hook()
+
+    assert order == ["set_translator", "copy_global_to", "sync"]
+    accessor = translator_ctor.call_args.args[0]
+    assert callable(accessor)
+    assert accessor() is settings
+
+
 async def test_setup_hook_propagates_invalid_webhooks_config(
     make_settings, monkeypatch, caplog
 ) -> None:

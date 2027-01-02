@@ -1,4 +1,5 @@
 import type { DeliveryRecord, WebhookInput, WebhookRecord } from "../api/types";
+import i18n from "../i18n";
 import { EVENT_CATALOG, ALL_EVENTS } from "./events";
 
 export const VALID_WEBHOOK_METHODS = ["POST", "GET", "PUT", "PATCH"] as const;
@@ -22,20 +23,20 @@ function hasMalformedEnvRef(text: string): boolean {
 
 function validateWebhookUrl(url: string): string | null {
   if (hasMalformedEnvRef(url)) {
-    return "URL contains a malformed ${ENV_VAR} reference.";
+    return i18n.t("webhooks:validation.urlMalformedEnv", { reference: "${ENV_VAR}" });
   }
   if (ENV_VAR_REF_FULL_RE.test(url)) return null;
   const probe = url.replace(ENV_VAR_REF_RE, "placeholder");
   try {
     const parsed = new URL(probe);
     if (!["http:", "https:"].includes(parsed.protocol)) {
-      return "URL must be an http(s) URL.";
+      return i18n.t("webhooks:validation.urlScheme");
     }
     return null;
   } catch {
     const leading = url.match(ENV_VAR_REF_PREFIX_RE);
     if (leading && url.slice(leading[0].length).startsWith("/")) return null;
-    return "URL must be a valid http(s) URL.";
+    return i18n.t("webhooks:validation.urlInvalid");
   }
 }
 
@@ -190,48 +191,48 @@ export function validateWebhookForm(form: WebhookFormState): WebhookFormErrors {
   const errors: WebhookFormErrors = {};
   const name = form.name.trim();
   if (!name) {
-    errors.name = "Name is required.";
+    errors.name = i18n.t("webhooks:validation.nameRequired");
   } else if (!WEBHOOK_NAME_RE.test(name)) {
-    errors.name = "Name may only contain letters, digits, '.', '_' and '-'.";
+    errors.name = i18n.t("webhooks:validation.nameInvalid");
   }
   const url = form.url.trim();
   if (!url) {
-    errors.url = "URL is required.";
+    errors.url = i18n.t("webhooks:validation.urlRequired");
   } else {
     const urlError = validateWebhookUrl(url);
     if (urlError) errors.url = urlError;
   }
   if (!VALID_WEBHOOK_METHODS.includes(form.method as (typeof VALID_WEBHOOK_METHODS)[number])) {
-    errors.method = "Method must be GET, POST, PUT or PATCH.";
+    errors.method = i18n.t("webhooks:validation.methodInvalid");
   }
   if (form.events.length === 0) {
-    errors.events = "Select at least one event.";
+    errors.events = i18n.t("webhooks:validation.eventsRequired");
   }
   const known = new Set([...EVENT_CATALOG.map((entry) => entry.name), ALL_EVENTS]);
   if (form.events.some((event) => !known.has(event))) {
-    errors.events = "One or more selected events are not recognised.";
+    errors.events = i18n.t("webhooks:validation.eventsUnknown");
   }
   for (const header of form.headers) {
     if (!header.key.trim() && header.value.trim()) {
-      errors.headers = "Header names cannot be empty.";
+      errors.headers = i18n.t("webhooks:validation.headerNameRequired");
       break;
     }
   }
   if (!/^\d+$/.test(form.timeout_seconds.trim())) {
-    errors.timeout_seconds = "Timeout must be a non-negative integer.";
+    errors.timeout_seconds = i18n.t("webhooks:validation.timeoutInteger");
   } else if (Number(form.timeout_seconds) < 0) {
-    errors.timeout_seconds = "Timeout must be non-negative.";
+    errors.timeout_seconds = i18n.t("webhooks:validation.timeoutNonNegative");
   }
   if (!/^\d+$/.test(form.retries.trim())) {
-    errors.retries = "Retries must be a non-negative integer.";
+    errors.retries = i18n.t("webhooks:validation.retriesInteger");
   } else if (Number(form.retries) < 0) {
-    errors.retries = "Retries must be non-negative.";
+    errors.retries = i18n.t("webhooks:validation.retriesNonNegative");
   }
   if (form.payload.trim()) {
     try {
       JSON.parse(form.payload);
     } catch {
-      errors.payload = "Payload template must be valid JSON.";
+      errors.payload = i18n.t("webhooks:validation.payloadJson");
     }
   }
   return errors;

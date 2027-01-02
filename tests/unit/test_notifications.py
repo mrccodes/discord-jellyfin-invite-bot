@@ -4,6 +4,14 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 
+from tests.unit.test_onboarding import (
+    PREFIX_A,
+    PREFIX_B,
+    SYNTH_A,
+    SYNTH_B,
+    install_synthetic_locale,
+    synthetic_bot,
+)
 from usherr.models import RelayFile
 from usherr.notifications import DiscordNotifier
 
@@ -606,3 +614,57 @@ async def test_kick_member_guild_fallback_and_invalid(make_settings) -> None:
     bot.guilds = []
     assert await notifier.kick_member("555") is False
     assert await notifier.kick_member("bad-id") is False
+
+
+async def test_notifier_admin_warnings_use_discord_locale(make_settings, monkeypatch) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, synthetic_bot(PREFIX_A))
+    install_synthetic_locale(monkeypatch, SYNTH_B, synthetic_bot(PREFIX_B))
+    settings = make_settings(
+        discord_locale=SYNTH_B,
+        default_locale=SYNTH_A,
+        invites_channel_id=222,
+        hide_invite_channel=True,
+        legacy_hide_channels=(222,),
+    )
+    notifier, bot, channel, guild, member, overwrite, notify_admin = _hide_channel_fixture(
+        make_settings, monkeypatch
+    )
+    bot.settings = settings
+    channel.set_permissions = AsyncMock(side_effect=_http_error(discord.Forbidden, 403))
+    assert await notifier.hide_invite_channel("123") is False
+    notify_admin.assert_awaited_once()
+    assert notify_admin.await_args.args[0] == f"[{PREFIX_B}] admin hide failed 222 123"
+
+    # Unsupported discord.locale falls back to English, never webui.default_locale.
+    notify_admin.reset_mock()
+    bot.settings = make_settings(
+        discord_locale="fr-FR",
+        default_locale=SYNTH_A,
+        invites_channel_id=222,
+        hide_invite_channel=True,
+        legacy_hide_channels=(222,),
+    )
+    assert await notifier.hide_invite_channel("123") is False
+    message = notify_admin.await_args.args[0]
+    assert "Could not hide" in message
+    assert f"[{PREFIX_A}]" not in message
+
+
+async def test_notifier_role_swap_warning_uses_discord_locale(make_settings, monkeypatch) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, synthetic_bot(PREFIX_A))
+    install_synthetic_locale(monkeypatch, SYNTH_B, synthetic_bot(PREFIX_B))
+    settings = make_settings(
+        guild_id=111,
+        onboarding_role_id=333,
+        member_role_id=444,
+        discord_locale=SYNTH_B,
+        default_locale=SYNTH_A,
+    )
+    notifier, bot, guild, member, old_role, new_role, notify_admin = _swap_fixture(
+        make_settings, monkeypatch
+    )
+    bot.settings = settings
+    member.remove_roles = AsyncMock(side_effect=_http_error(discord.Forbidden, 403))
+    assert await notifier.swap_onboarding_roles("555") is False
+    notify_admin.assert_awaited_once()
+    assert notify_admin.await_args.args[0] == f"[{PREFIX_B}] admin swap forbidden <@555>"

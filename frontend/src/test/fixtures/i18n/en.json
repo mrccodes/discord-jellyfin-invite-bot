@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "dir": "ltr",
+    "englishName": "English",
+    "nativeName": "English"
+  },
+  "namespaces": {
+    "common": {
+      "emptyValue": "English source value",
+      "greeting": "Hello",
+      "interpolated": "Hello {{name}}",
+      "items_one": "{{count}} item",
+      "items_other": "{{count}} items",
+      "missingInGerman": "English fallback",
+      "whitespaceValue": "English whitespace fallback"
+    }
+  }
+}

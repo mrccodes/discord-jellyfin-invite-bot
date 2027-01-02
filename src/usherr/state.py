@@ -214,10 +214,13 @@ _MIGRATION_3: tuple[str, ...] = (
     """,
 )
 
+_MIGRATION_4: tuple[str, ...] = ("ALTER TABLE users ADD COLUMN locale TEXT",)
+
 MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
     (1, _MIGRATION_1),
     (2, _MIGRATION_2),
     (3, _MIGRATION_3),
+    (4, _MIGRATION_4),
 )
 
 _USER_COLUMNS: tuple[str, ...] = (
@@ -239,6 +242,7 @@ _USER_COLUMNS: tuple[str, ...] = (
     "kicked_at",
     "kicked_by",
     "kick_reason",
+    "locale",
 )
 _USER_UPDATABLE = frozenset(_USER_COLUMNS) - {"discord_user_id"}
 
@@ -695,6 +699,30 @@ class Repository:
                 "ORDER BY created_at, discord_user_id",
                 values,
             )
+
+    async def set_user_locale(self, discord_user_id: str, locale: str | None) -> bool:
+        """Update an existing user's remembered locale; never creates rows.
+
+        Issues the UPDATE only when the stored value differs from ``locale``.
+        Returns ``True`` when a row was actually updated.
+        """
+        if not isinstance(locale, str):
+            return False
+        value = locale.strip()
+        if not value:
+            return False
+        uid = str(discord_user_id)
+        async with self.transaction() as conn:
+            existing = await self._fetchone(
+                conn, "SELECT locale FROM users WHERE discord_user_id = ?", (uid,)
+            )
+            if existing is None or existing.get("locale") == value:
+                return False
+            await conn.execute(
+                "UPDATE users SET locale = ? WHERE discord_user_id = ?",
+                (value, uid),
+            )
+            return True
 
     # ---- invitations ----
 

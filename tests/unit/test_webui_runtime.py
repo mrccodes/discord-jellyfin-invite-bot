@@ -388,6 +388,36 @@ async def test_friendly_bot_error_translations() -> None:
     assert runtime_module._friendly_bot_error(RuntimeError("boom")) == "RuntimeError: boom"
 
 
+def test_friendly_bot_error_catalog_key_and_request_localization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import usherr.i18n as i18n
+    from usherr.webui.routers import bot_error_text
+
+    monkeypatch.setattr(
+        i18n,
+        "_CATALOGS",
+        {
+            "en": {"api": {"system": {"botError": {"privilegedIntents": "EN-INTENTS"}}}},
+            "qaa-QZ": {"api": {"system": {"botError": {"privilegedIntents": "QAA-INTENTS"}}}},
+        },
+    )
+    exc = discord.PrivilegedIntentsRequired(None)
+    assert runtime_module._friendly_bot_error_key(exc) == ("api.system.botError.privilegedIntents")
+    assert runtime_module._friendly_bot_error(exc, locale="qaa-QZ") == "QAA-INTENTS"
+
+    runtime = SimpleNamespace(
+        bot_error="EN-INTENTS",
+        bot_error_key="api.system.botError.privilegedIntents",
+        settings=SimpleNamespace(default_locale="qaa-QZ"),
+    )
+    assert bot_error_text(runtime, locale="en") == "EN-INTENTS"
+    assert bot_error_text(runtime, locale="fr") == "QAA-INTENTS"
+    runtime.bot_error_key = None
+    assert bot_error_text(runtime, locale="qaa-QZ") == "EN-INTENTS"
+    assert bot_error_text(SimpleNamespace(bot_error=None), locale="qaa-QZ") is None
+
+
 class RaisingForbiddenBot(FakeBotBase):
     login_error = discord.Forbidden(
         SimpleNamespace(status=403, reason="Forbidden"),
@@ -613,7 +643,7 @@ def test_cli_default_starts_runtime_and_installs_signal_handlers(
         async def stop(self) -> None:
             self.stopped = True
 
-    monkeypatch.setattr(cli, "load_bootstrap_settings", lambda: bootstrap)
+    monkeypatch.setattr(cli, "load_bootstrap_settings", lambda **kwargs: bootstrap)
     monkeypatch.setattr(
         cli,
         "_initialize_store",

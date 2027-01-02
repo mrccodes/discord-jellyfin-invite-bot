@@ -9,10 +9,17 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from ...config import ConfigError
+from ...i18n import translate
 from ...settings_store import REQUIRED_SETTING_KEYS, SECRET_KEYS, SETTING_KEYS
 from ..auth import PERMISSION_SETUP_MANAGE, require_csrf, require_permission
 from ..schemas import SetupDraftRequest
-from . import config_store_of, get_runtime, validation_error_response
+from . import (
+    bot_error_text,
+    config_store_of,
+    get_runtime,
+    request_locale,
+    validation_error_response,
+)
 
 log = logging.getLogger("usherr.webui.setup")
 
@@ -95,6 +102,7 @@ async def get_setup_state(
     _session: dict[str, Any] = _dep_setup_manage,
 ) -> dict[str, Any]:
     runtime = get_runtime(request)
+    locale = request_locale(request)
     store = config_store_of(runtime)
     draft = _normalize_draft(await store.get_internal(DRAFT_KEY, {}))
     snapshot = await store.setup_state_snapshot()
@@ -102,26 +110,50 @@ async def get_setup_state(
     for key, value in draft["values"].items():
         if not _is_secret_key(key):
             draft_values[key] = value
-    errors = await store.validate_current()
+    errors = await store.validate_current(locale=locale)
     encryption = await store.encryption_status_for_api()
     checks = [
         {
-            "label": "Configuration",
+            "label": translate(
+                "api.setup.checks.configuration.label",
+                locale=locale,
+                default="Configuration",
+            ),
             "name": "configuration",
             "ok": not errors,
             "status": "ok" if not errors else "error",
-            "detail": "All required settings are present" if not errors else "; ".join(errors),
+            "detail": (
+                translate(
+                    "api.setup.checks.configuration.detail",
+                    locale=locale,
+                    default="All required settings are present",
+                )
+                if not errors
+                else "; ".join(errors)
+            ),
             "errors": errors,
         },
         {
-            "label": "Encryption",
+            "label": translate(
+                "api.setup.checks.encryption.label",
+                locale=locale,
+                default="Encryption",
+            ),
             "name": "encryption",
             "ok": bool(encryption.get("enabled")),
             "status": "ok" if encryption.get("enabled") else "warning",
             "detail": (
-                "Secrets are encrypted at rest"
+                translate(
+                    "api.setup.checks.encryption.detail",
+                    locale=locale,
+                    default="Secrets are encrypted at rest",
+                )
                 if encryption.get("enabled")
-                else "Encryption key is not configured; secrets are stored in plaintext"
+                else translate(
+                    "api.setup.encryptionNotConfigured",
+                    locale=locale,
+                    default="Encryption key is not configured; secrets are stored in plaintext",
+                )
             ),
         },
     ]
@@ -146,6 +178,7 @@ async def save_setup_draft(
     _sid: str = Depends(require_csrf),
 ) -> Any:
     runtime = get_runtime(request)
+    locale = request_locale(request)
     store = config_store_of(runtime)
     step = payload.step
     if not isinstance(step, int) or isinstance(step, bool):
@@ -156,11 +189,11 @@ async def save_setup_draft(
     to_save = _saveable_values(incoming_values)
     if to_save:
         try:
-            await store.set_values(to_save, source="ui")
+            await store.set_values(to_save, source="ui", locale=locale)
         except ConfigError as exc:
-            return validation_error_response(exc.errors)
+            return validation_error_response(exc.errors, locale)
         except ValueError as exc:
-            return validation_error_response([str(exc)])
+            return validation_error_response([str(exc)], locale)
 
     existing = _normalize_draft(await store.get_internal(DRAFT_KEY, {}))
     merged_values = {
@@ -190,10 +223,11 @@ async def finish_setup(
     _sid: str = Depends(require_csrf),
 ) -> Any:
     runtime = get_runtime(request)
+    locale = request_locale(request)
     store = config_store_of(runtime)
-    errors = await store.validate_current()
+    errors = await store.validate_current(locale=locale)
     if errors:
-        return validation_error_response(errors)
+        return validation_error_response(errors, locale)
 
     await store.set_internal(SETUP_COMPLETE_KEY, True)
     reload_settings = getattr(runtime, "reload_settings", None)
@@ -203,11 +237,18 @@ async def finish_setup(
     if callable(wait_for_bot_start):
         await wait_for_bot_start()
     bot_state = str(getattr(runtime, "bot_state", "stopped"))
-    bot_error = getattr(runtime, "bot_error", None)
+    bot_error = bot_error_text(runtime, locale=locale)
     if bot_state in ("error", "needs_intents") or bot_error:
         await store.delete_internal(SETUP_COMPLETE_KEY)
         message = (
-            str(bot_error) if bot_error else f"Discord bot failed to start (state: {bot_state})."
+            str(bot_error)
+            if bot_error
+            else translate(
+                "api.setup.botStartFailed",
+                locale=locale,
+                default="Discord bot failed to start (state: {{state}}).",
+                state=bot_state,
+            )
         )
         log.warning(
             "setup finish failed to start Discord bot: bot_state=%s error=%s",

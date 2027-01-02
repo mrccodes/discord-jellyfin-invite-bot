@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { api } from "../api/client";
 import type { EncryptionStatus, SettingEntry } from "../api/types";
@@ -15,6 +16,8 @@ import {
   listToString,
   parseCommaList,
   secretMask,
+  settingHelp,
+  settingLabel,
   validateSettingValue,
 } from "../utils/settings";
 import { useToast } from "./ToastProvider";
@@ -30,18 +33,22 @@ export function EncryptionBadge({
 }: {
   status?: EncryptionStatus | null;
 }) {
+  const { t } = useTranslation("settings");
   if (!status) return null;
   if (status.enabled) {
-    return <span className="badge badge-success">Encryption enabled</span>;
+    return <span className="badge badge-success">{t("badges.encryptionEnabled")}</span>;
   }
   return (
     <span className="badge badge-warn">
-      {status.key_configured ? "Encryption key set · not applied" : "Encryption off"}
+      {status.key_configured
+        ? t("badges.encryptionKeySetNotApplied")
+        : t("badges.encryptionOff")}
     </span>
   );
 }
 
 export function SettingsGroup({ entries, envSeeded = [], onSaved }: SettingsGroupProps) {
+  const { t } = useTranslation("settings");
   const { pushToast } = useToast();
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [dirty, setDirty] = useState<Set<string>>(new Set());
@@ -115,7 +122,7 @@ export function SettingsGroup({ entries, envSeeded = [], onSaved }: SettingsGrou
         delete next[entry.key];
         return next;
       });
-      pushToast(`${entry.label} saved.`, "success");
+      pushToast(t("toast.fieldSaved", { label: settingLabel(entry) }), "success");
       onSaved?.();
     } catch (caught) {
       pushToast(errorToMessage(caught), "error");
@@ -141,14 +148,14 @@ export function SettingsGroup({ entries, envSeeded = [], onSaved }: SettingsGrou
     }
     if (Object.keys(nextErrors).length > 0) {
       setErrors((current) => ({ ...current, ...nextErrors }));
-      pushToast("Fix validation errors before saving.", "error");
+      pushToast(t("toast.fixValidationErrors"), "error");
       return;
     }
     setBulkSaving(true);
     try {
       await api.bulkUpdateSettings(payload);
       setDirty(new Set());
-      pushToast("Settings saved.", "success");
+      pushToast(t("toast.settingsSaved"), "success");
       onSaved?.();
     } catch (caught) {
       pushToast(errorToMessage(caught), "error");
@@ -177,10 +184,15 @@ export function SettingsGroup({ entries, envSeeded = [], onSaved }: SettingsGrou
 
   const imported = (entry: SettingEntry) => isImportedFromEnv(entry, envSeeded);
   const sourceLabel = (entry: SettingEntry) => {
-    if (imported(entry)) return "Imported from environment";
-    if (entry.source === "ui") return "Saved in UI";
-    if (entry.source === "env") return "From environment";
-    return "Default";
+    if (imported(entry)) return t("source.importedFromEnvironment");
+    if (entry.source === "ui") return t("source.savedInUi");
+    if (entry.source === "env") return t("source.fromEnvironment");
+    return t("source.default");
+  };
+  const listFieldPlaceholder = (entry: SettingEntry) => {
+    if (isListEntry(entry)) return t("placeholder.commaSeparatedIds");
+    if (isSecretEntry(entry)) return t("placeholder.notConfigured");
+    return "";
   };
 
   return (
@@ -193,6 +205,8 @@ export function SettingsGroup({ entries, envSeeded = [], onSaved }: SettingsGrou
         const value = values[entry.key];
         const envName = importedEnvName(entry);
         const id = `setting-${entry.key}`;
+        const label = settingLabel(entry);
+        const help = settingHelp(entry);
         const inputType = secret
           ? "password"
           : isNumberEntry(entry)
@@ -206,8 +220,8 @@ export function SettingsGroup({ entries, envSeeded = [], onSaved }: SettingsGrou
           <div className="card setting-card" key={entry.key} data-setting-key={entry.key}>
             <div className="setting-header">
               <label htmlFor={id} className="setting-label">
-                {entry.label}
-                {entry.required && <span className="required-mark" aria-label="required"> *</span>}
+                {label}
+                {entry.required && <span className="required-mark" aria-label={t("aria.required")}> *</span>}
               </label>
               <div className="badge-row">
                 <span className={`badge ${imported(entry) ? "badge-env" : "badge-muted"}`}>
@@ -216,10 +230,12 @@ export function SettingsGroup({ entries, envSeeded = [], onSaved }: SettingsGrou
                 {envName && imported(entry) && (
                   <span className="badge badge-muted mono">{envName}</span>
                 )}
-                {readonly && <span className="badge badge-muted">Read-only</span>}
-                {entry.encrypted && <span className="badge badge-success">Encrypted</span>}
+                {readonly && <span className="badge badge-muted">{t("badges.readOnly")}</span>}
+                {entry.encrypted && (
+                  <span className="badge badge-success">{t("badges.encrypted")}</span>
+                )}
                 {secret && entry.configured && (
-                  <span className="badge badge-muted">Configured</span>
+                  <span className="badge badge-muted">{t("badges.configured")}</span>
                 )}
               </div>
             </div>
@@ -234,7 +250,9 @@ export function SettingsGroup({ entries, envSeeded = [], onSaved }: SettingsGrou
                   onChange={(event) => setFieldValue(entry, event.target.checked)}
                 />
                 <span className="switch-track" aria-hidden="true" />
-                <span>{Boolean(value) ? "Enabled" : "Disabled"}</span>
+                <span>
+                  {Boolean(value) ? t("switch.enabled") : t("switch.disabled")}
+                </span>
               </label>
             ) : (
               <div className="input-row">
@@ -245,7 +263,8 @@ export function SettingsGroup({ entries, envSeeded = [], onSaved }: SettingsGrou
                   value={String(value ?? "")}
                   placeholder={
                     secret
-                      ? secretMask(entry) || (entry.configured ? "••••••••" : "Not configured")
+                      ? secretMask(entry) ||
+                        (entry.configured ? "••••••••" : t("placeholder.notConfigured"))
                       : listFieldPlaceholder(entry)
                   }
                   disabled={readonly}
@@ -258,7 +277,7 @@ export function SettingsGroup({ entries, envSeeded = [], onSaved }: SettingsGrou
                     className="btn btn-secondary"
                     onClick={() => void reveal(entry)}
                   >
-                    {revealed[entry.key] !== undefined ? "Hide" : "Reveal"}
+                    {revealed[entry.key] !== undefined ? t("reveal.hide") : t("reveal.reveal")}
                   </button>
                 )}
                 <button
@@ -267,7 +286,7 @@ export function SettingsGroup({ entries, envSeeded = [], onSaved }: SettingsGrou
                   onClick={() => void saveField(entry)}
                   disabled={readonly || !isDirty || saving.has(entry.key)}
                 >
-                  {saving.has(entry.key) ? "Saving…" : "Save"}
+                  {saving.has(entry.key) ? t("actions.saving") : t("actions.save")}
                 </button>
               </div>
             )}
@@ -280,20 +299,20 @@ export function SettingsGroup({ entries, envSeeded = [], onSaved }: SettingsGrou
                   onClick={() => void saveField(entry)}
                   disabled={readonly || !isDirty || saving.has(entry.key)}
                 >
-                  {saving.has(entry.key) ? "Saving…" : "Save"}
+                  {saving.has(entry.key) ? t("actions.saving") : t("actions.save")}
                 </button>
               </div>
             )}
 
             {secret && !readonly && revealed[entry.key] !== undefined && (
               <div className="secret-reveal" data-testid={`revealed-${entry.key}`}>
-                <span className="muted">Revealed value (shown once here):</span>
+                <span className="muted">{t("reveal.revealedValue")}</span>
                 <code>{revealed[entry.key]}</code>
               </div>
             )}
 
             {listValues.length > 0 && (
-              <div className="chips" aria-label={`Selected IDs for ${entry.label}`}>
+              <div className="chips" aria-label={t("chips.selectedIds", { label })}>
                 {listValues.map((item, index) => (
                   <span className="chip" key={`${entry.key}-${index}`}>
                     {String(item)}
@@ -302,7 +321,7 @@ export function SettingsGroup({ entries, envSeeded = [], onSaved }: SettingsGrou
               </div>
             )}
 
-            {entry.help && <p className="help-text">{entry.help}</p>}
+            {help && <p className="help-text">{help}</p>}
             <p className="key-hint mono">{entry.key}</p>
             {error && (
               <p className="field-error" role="alert">
@@ -319,17 +338,15 @@ export function SettingsGroup({ entries, envSeeded = [], onSaved }: SettingsGrou
           onClick={() => void bulkSave()}
           disabled={dirty.size === 0 || bulkSaving}
         >
-          {bulkSaving ? "Saving changes…" : `Save all changes${dirty.size ? ` (${dirty.size})` : ""}`}
+          {bulkSaving
+            ? t("actions.savingChanges")
+            : dirty.size
+              ? t("actions.saveAllChangesWithCount", { n: dirty.size })
+              : t("actions.saveAllChanges")}
         </button>
       </div>
     </div>
   );
-}
-
-function listFieldPlaceholder(entry: SettingEntry): string {
-  if (isListEntry(entry)) return "Comma-separated IDs, e.g. 111, 222";
-  if (isSecretEntry(entry)) return "Not configured";
-  return "";
 }
 
 export function legacyHideList(entries: SettingEntry[]): SettingEntry | undefined {

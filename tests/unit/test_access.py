@@ -7,6 +7,10 @@ from types import SimpleNamespace
 import pytest
 
 from tests.unit.test_onboarding import (
+    PREFIX_A,
+    PREFIX_B,
+    SYNTH_A,
+    SYNTH_B,
     FakeJellyfin,
     FakeQuestorr,
     FakeSeerr,
@@ -14,9 +18,11 @@ from tests.unit.test_onboarding import (
     _events,
     _gate_hook,
     _seed_pending_invite,
+    install_synthetic_locale,
     make_onboarding,
     make_target,
     make_webhooks,
+    synthetic_bot,
 )
 from usherr.clients.http import ApiError
 from usherr.clients.webhooks import DeliveryResponse
@@ -1364,3 +1370,202 @@ async def test_suspend_rerun_reasserts_disabled_via_reconcile(
     assert result.ok is True
     assert fakes.jellyfin.policies["jf-1"] == {"IsDisabled": True, "Drift": True}
     assert len(fakes.jellyfin.updated_policies) == 2
+
+
+@pytest.mark.parametrize(
+    ("stored_locale", "seed_row", "expected_dm", "expected_admin"),
+    [
+        (
+            SYNTH_A,
+            True,
+            f"[{PREFIX_A}] gp expired disabled",
+            f"[{PREFIX_B}] admin gp disabled <@123>",
+        ),
+        (
+            None,
+            True,
+            f"[{PREFIX_B}] gp expired disabled",
+            f"[{PREFIX_B}] admin gp disabled <@123>",
+        ),
+        (
+            None,
+            False,
+            f"[{PREFIX_B}] gp expired disabled",
+            f"[{PREFIX_B}] admin gp disabled <@123>",
+        ),
+    ],
+)
+async def test_maintenance_guestpass_expiry_disable_locale_selection(
+    make_settings,
+    repository,
+    fake_notifier,
+    fake_clock,
+    fakes,
+    monkeypatch,
+    stored_locale: str | None,
+    seed_row: bool,
+    expected_dm: str,
+    expected_admin: str,
+) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, synthetic_bot(PREFIX_A))
+    install_synthetic_locale(monkeypatch, SYNTH_B, synthetic_bot(PREFIX_B))
+    settings = make_settings(discord_locale=SYNTH_B, default_locale=SYNTH_A)
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    service, _ = _make_access(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+    if seed_row:
+        await _seed_mapped_user(repository)
+        if stored_locale is not None:
+            await repository.upsert_user(discord_user_id="123", locale=stored_locale)
+    await repository.upsert_active_guestpass(
+        discord_user_id="123",
+        jellyfin_user_id="jf-1",
+        duration_seconds=3600,
+        expires_at="2026-01-01T12:00:00+00:00",
+        action="disable",
+        status="active",
+    )
+    fakes.jellyfin.policies["jf-1"] = {"IsDisabled": False}
+    await service.run_maintenance()
+
+    dms = [dm["text"] for dm in fake_notifier.dms if dm["discord_id"] == "123"]
+    assert dms, "guestpass expiry DM was not sent"
+    assert any(expected_dm in text for text in dms)
+    assert not any("{{" in text or "bot." in text for text in dms)
+    assert any(expected_admin in msg for msg in fake_notifier.admin_messages)
+    assert not any(f"[{PREFIX_A}] admin" in msg for msg in fake_notifier.admin_messages)
+
+
+@pytest.mark.parametrize(
+    ("stored_locale", "seed_row", "expected_dm"),
+    [
+        (SYNTH_A, True, f"[{PREFIX_A}] gp expired removed"),
+        (None, True, f"[{PREFIX_B}] gp expired removed"),
+        (None, False, f"[{PREFIX_B}] gp expired removed"),
+    ],
+)
+async def test_maintenance_guestpass_expiry_delete_locale_selection(
+    make_settings,
+    repository,
+    fake_notifier,
+    fake_clock,
+    fakes,
+    monkeypatch,
+    stored_locale: str | None,
+    seed_row: bool,
+    expected_dm: str,
+) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, synthetic_bot(PREFIX_A))
+    install_synthetic_locale(monkeypatch, SYNTH_B, synthetic_bot(PREFIX_B))
+    settings = make_settings(
+        discord_locale=SYNTH_B,
+        default_locale=SYNTH_A,
+        guestpass_expiry_action="delete",
+    )
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    service, _ = _make_access(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+    if seed_row:
+        await _seed_mapped_user(repository)
+        if stored_locale is not None:
+            await repository.upsert_user(discord_user_id="123", locale=stored_locale)
+    await repository.upsert_active_guestpass(
+        discord_user_id="123",
+        jellyfin_user_id="jf-1",
+        duration_seconds=3600,
+        expires_at="2026-01-01T12:00:00+00:00",
+        action="delete",
+        status="active",
+    )
+    await service.run_maintenance()
+
+    dms = [dm["text"] for dm in fake_notifier.dms if dm["discord_id"] == "123"]
+    assert dms, "guestpass expiry DM was not sent"
+    assert any(expected_dm in text for text in dms)
+    assert not any("{{" in text or "bot." in text for text in dms)
+    assert any(
+        f"[{PREFIX_B}] admin gp deleted <@123>" in msg for msg in fake_notifier.admin_messages
+    )
+    assert not any(f"[{PREFIX_A}] admin" in msg for msg in fake_notifier.admin_messages)
+
+
+@pytest.mark.parametrize(
+    ("stored_locale", "seed_row", "expected_dm"),
+    [
+        (SYNTH_A, True, f"[{PREFIX_A}] restored"),
+        (None, True, f"[{PREFIX_B}] restored"),
+        (None, False, f"[{PREFIX_B}] restored"),
+    ],
+)
+async def test_maintenance_suspension_ended_locale_selection(
+    make_settings,
+    repository,
+    fake_notifier,
+    fake_clock,
+    fakes,
+    monkeypatch,
+    stored_locale: str | None,
+    seed_row: bool,
+    expected_dm: str,
+) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, synthetic_bot(PREFIX_A))
+    install_synthetic_locale(monkeypatch, SYNTH_B, synthetic_bot(PREFIX_B))
+    settings = make_settings(discord_locale=SYNTH_B, default_locale=SYNTH_A)
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    service, _ = _make_access(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+    if seed_row:
+        await _seed_mapped_user(repository)
+        if stored_locale is not None:
+            await repository.upsert_user(discord_user_id="123", locale=stored_locale)
+    await repository.upsert_active_suspension(
+        discord_user_id="123",
+        jellyfin_user_id="jf-1",
+        starts_at="2026-01-01T10:00:00+00:00",
+        ends_at="2026-01-01T12:00:00+00:00",
+        original_disabled=False,
+    )
+    fakes.jellyfin.policies["jf-1"] = {"IsDisabled": True}
+    await service.run_maintenance()
+
+    dms = [dm["text"] for dm in fake_notifier.dms if dm["discord_id"] == "123"]
+    assert dms, "suspension-ended DM was not sent"
+    assert any(expected_dm in text for text in dms)
+    assert not any("{{" in text or "bot." in text for text in dms)
+    assert any(
+        f"[{PREFIX_B}] suspension ended <@123>" in msg for msg in fake_notifier.admin_messages
+    )
+    assert not any(f"[{PREFIX_A}] admin" in msg for msg in fake_notifier.admin_messages)
+
+
+async def test_kick_preview_uses_explicit_locale_and_discord_default(
+    make_settings, repository, fake_notifier, fake_clock, fakes, monkeypatch
+) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, synthetic_bot(PREFIX_A))
+    install_synthetic_locale(monkeypatch, SYNTH_B, synthetic_bot(PREFIX_B))
+    settings = make_settings(discord_locale=SYNTH_B, default_locale=SYNTH_A)
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    service, _ = _make_access(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+
+    explicit = await service.kick(make_target(), locale=SYNTH_A)
+    assert explicit.summary == f"[{PREFIX_A}] kick preview summary"
+    assert explicit.user_facing == f"[{PREFIX_A}] kick preview"
+    default = await service.kick(make_target())
+    assert default.summary == f"[{PREFIX_B}] kick preview summary"
+
+
+async def test_suspend_dm_uses_target_locale_not_interaction_locale(
+    make_settings, repository, fake_notifier, fake_clock, fakes, monkeypatch
+) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, synthetic_bot(PREFIX_A))
+    install_synthetic_locale(monkeypatch, SYNTH_B, synthetic_bot(PREFIX_B))
+    settings = make_settings(discord_locale=SYNTH_B, default_locale=SYNTH_A)
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    service, _ = _make_access(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+    await _seed_mapped_user(repository)
+    await repository.upsert_user(discord_user_id="123", locale=SYNTH_A)
+    fakes.jellyfin.policies["jf-1"] = {"IsDisabled": False}
+
+    result = await service.suspend(make_target(), timedelta(hours=2), locale=SYNTH_B)
+    assert result.ok is True
+    assert result.summary.startswith(f"[{PREFIX_B}] suspended alice")
+    dms = [dm["text"] for dm in fake_notifier.dms if dm["discord_id"] == "123"]
+    assert any(text.startswith(f"[{PREFIX_A}] suspended") for text in dms)
+    assert any(f"[{PREFIX_B}] suspended <@123>" in msg for msg in fake_notifier.admin_messages)

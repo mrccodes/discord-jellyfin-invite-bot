@@ -1,32 +1,29 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import { api } from "../api/client";
 import type { SetupState, SystemStatus } from "../api/types";
 import { errorToMessage, formatDate, formatCount, humanizeKey } from "../utils/format";
 
-const COUNT_LABELS: Record<string, string> = {
-  users: "Users",
-  mapped_users: "Mapped users",
-  pending_invites: "Pending invites",
-  active_invites: "Active invites",
-  invites: "Invites",
-  active_suspensions: "Active suspensions",
-  suspensions: "Active suspensions",
-  active_guestpasses: "Active guestpasses",
-  guestpasses: "Active guestpasses",
-  blocklist: "Blocklisted users",
-  blocklisted: "Blocklisted users",
-  webhooks: "Webhooks",
-  outbox_pending: "Outbox pending",
-  outbox_failed: "Outbox failed",
-  outbox_delivered: "Outbox delivered",
-  outbox_sent: "Outbox sent",
-};
-
-function countLabel(key: string): string {
-  return COUNT_LABELS[key] || humanizeKey(key);
-}
+const COUNT_KEYS = [
+  "users",
+  "mapped_users",
+  "pending_invites",
+  "active_invites",
+  "invites",
+  "active_suspensions",
+  "suspensions",
+  "active_guestpasses",
+  "guestpasses",
+  "blocklist",
+  "blocklisted",
+  "webhooks",
+  "outbox_pending",
+  "outbox_failed",
+  "outbox_delivered",
+  "outbox_sent",
+];
 
 function numericCount(
   source: Record<string, unknown> | undefined,
@@ -55,7 +52,7 @@ function outboxCount(
 }
 
 function orderedCountEntries(counts: Record<string, number>): Array<[string, number]> {
-  const priority = Object.keys(COUNT_LABELS);
+  const priority = COUNT_KEYS;
   return Object.entries(counts).sort(([a], [b]) => {
     const ai = priority.indexOf(a);
     const bi = priority.indexOf(b);
@@ -66,21 +63,12 @@ function orderedCountEntries(counts: Record<string, number>): Array<[string, num
   });
 }
 
-function encryptionLabel(status: SystemStatus | null): string {
-  const encryption = status?.encryption;
-  if (!encryption) return "Unknown";
-  if (typeof encryption === "boolean") return encryption ? "Encryption enabled" : "Encryption off";
-  if (typeof encryption === "string") return encryption;
-  if (encryption.enabled) return "Encryption enabled";
-  return encryption.key_configured ? "Encryption key set, not applied" : "Encryption off";
-}
-
-function eventType(event: Record<string, unknown>): string {
+function eventType(event: Record<string, unknown>): string | null {
   for (const key of ["type", "event_type", "event", "action", "kind"]) {
     const value = event[key];
     if (typeof value === "string" && value.trim()) return value;
   }
-  return "event";
+  return null;
 }
 
 function eventTimestamp(event: Record<string, unknown>): string | null {
@@ -100,6 +88,7 @@ function eventSummary(event: Record<string, unknown>): string | null {
 }
 
 export default function DashboardPage() {
+  const { t } = useTranslation("dashboard");
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [setup, setSetup] = useState<SetupState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -151,6 +140,58 @@ export default function DashboardPage() {
     };
   }, []);
 
+  const countLabel = (key: string): string => {
+    switch (key) {
+      case "users":
+        return t("counts.users");
+      case "mapped_users":
+        return t("counts.mappedUsers");
+      case "pending_invites":
+        return t("counts.pendingInvites");
+      case "active_invites":
+        return t("counts.activeInvites");
+      case "invites":
+        return t("counts.invites");
+      case "active_suspensions":
+      case "suspensions":
+        return t("counts.activeSuspensions");
+      case "active_guestpasses":
+      case "guestpasses":
+        return t("counts.activeGuestpasses");
+      case "blocklist":
+      case "blocklisted":
+        return t("counts.blocklistedUsers");
+      case "webhooks":
+        return t("counts.webhooks");
+      case "outbox_pending":
+        return t("counts.outboxPending");
+      case "outbox_failed":
+        return t("counts.outboxFailed");
+      case "outbox_delivered":
+        return t("counts.outboxDelivered");
+      case "outbox_sent":
+        return t("counts.outboxSent");
+      default:
+        return humanizeKey(key);
+    }
+  };
+
+  const encryption = status?.encryption;
+  let encryptionText: string;
+  if (!encryption) {
+    encryptionText = t("encryption.unknown");
+  } else if (typeof encryption === "boolean") {
+    encryptionText = encryption ? t("encryption.enabled") : t("encryption.off");
+  } else if (typeof encryption === "string") {
+    encryptionText = encryption;
+  } else if (encryption.enabled) {
+    encryptionText = t("encryption.enabled");
+  } else {
+    encryptionText = encryption.key_configured
+      ? t("encryption.keySetNotApplied")
+      : t("encryption.off");
+  }
+
   const counts = status?.counts || {};
   const countEntries = useMemo(() => orderedCountEntries(counts), [counts]);
   const outboxEntries = useMemo<Array<[string, number]>>(
@@ -177,19 +218,17 @@ export default function DashboardPage() {
   const botErrorMessage =
     botError ||
     (botState === "needs_intents"
-      ? "Server Members Intent is required but not enabled in the Discord Developer Portal (Bot -> Privileged Gateway Intents -> Server Members Intent)."
-      : `Discord bot failed to start (state: ${botState || "error"}).`);
+      ? t("bot.needsIntents")
+      : t("bot.failedWithState", { state: botState || "error" }));
   const port = status?.web_ui_port ?? 8701;
 
   return (
     <div className="page dashboard-page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Dashboard</p>
-          <h1>Overview</h1>
-          <p className="muted">
-            Setup status, bot health, inventory counts and recent audit events at a glance.
-          </p>
+          <p className="eyebrow">{t("header.eyebrow")}</p>
+          <h1>{t("header.title")}</h1>
+          <p className="muted">{t("header.description")}</p>
         </div>
         <div className="button-row">
           <button
@@ -198,7 +237,7 @@ export default function DashboardPage() {
             onClick={() => void load()}
             disabled={loading}
           >
-            Refresh
+            {t("actions.refresh")}
           </button>
         </div>
       </div>
@@ -207,7 +246,7 @@ export default function DashboardPage() {
         <div className="banner banner-error" role="alert">
           <span>{error}</span>
           <button type="button" className="btn btn-secondary btn-small" onClick={() => void load()}>
-            Retry
+            {t("actions.retry")}
           </button>
         </div>
       )}
@@ -215,12 +254,12 @@ export default function DashboardPage() {
       {botFailed && (
         <div className="banner banner-error" role="alert">
           <div>
-            <strong>Discord bot problem:</strong> {botErrorMessage}
+            <strong>{t("bot.errorTitle")}</strong> {botErrorMessage}
             {restartError && <span> {restartError}</span>}
           </div>
           <div className="button-row">
             <Link className="btn btn-secondary btn-small" to="/setup" state={{ step: 2 }}>
-              Open Discord setup
+              {t("actions.openDiscordSetup")}
             </Link>
             <button
               type="button"
@@ -228,7 +267,7 @@ export default function DashboardPage() {
               onClick={() => void restartBot()}
               disabled={restarting}
             >
-              {restarting ? "Restarting…" : "Restart bot"}
+              {restarting ? t("actions.restarting") : t("actions.restartBot")}
             </button>
           </div>
         </div>
@@ -237,16 +276,16 @@ export default function DashboardPage() {
       {loading && !status ? (
         <div className="card loading-card">
           <div className="spinner" aria-hidden="true" />
-          <span>Loading system status…</span>
+          <span>{t("loading")}</span>
         </div>
       ) : (
         <>
           <div className="grid grid-two">
             <section className="card info-card" aria-labelledby="dashboard-setup-heading">
               <div className="setting-header">
-                <h2 id="dashboard-setup-heading">Setup progress</h2>
+                <h2 id="dashboard-setup-heading">{t("setup.title")}</h2>
                 <span className={`badge ${setupComplete ? "badge-success" : "badge-warn"}`}>
-                  {setupComplete ? "Complete" : "Action needed"}
+                  {setupComplete ? t("setup.badge.complete") : t("setup.badge.actionNeeded")}
                 </span>
               </div>
               <div className="progress" aria-hidden="true">
@@ -254,61 +293,64 @@ export default function DashboardPage() {
               </div>
               <p className="muted">
                 {setupComplete
-                  ? "usherr is configured and ready. Review services or add webhooks any time."
+                  ? t("setup.description.complete")
                   : setup
-                    ? `Setup wizard is at step ${setupStep} of 8. Progress autosaves as you go.`
-                    : "Finish the setup wizard to configure Discord and your media stack."}
+                    ? t("setup.description.step", { step: setupStep })
+                    : t("setup.description.incomplete")}
               </p>
               <div className="button-row">
                 <Link
                   className={setupComplete ? "btn btn-ghost btn-small" : "btn btn-primary"}
                   to="/setup"
                 >
-                  {setupComplete ? "Open setup wizard" : "Continue setup"}
+                  {setupComplete ? t("actions.openSetupWizard") : t("actions.continueSetup")}
                 </Link>
                 <Link className="btn btn-secondary" to="/webhooks">
-                  Configure webhooks
+                  {t("actions.configureWebhooks")}
                 </Link>
               </div>
             </section>
 
             <section className="card info-card" aria-labelledby="dashboard-bot-heading">
               <div className="setting-header">
-                <h2 id="dashboard-bot-heading">Bot status</h2>
+                <h2 id="dashboard-bot-heading">{t("status.title")}</h2>
                 <span className={`badge ${botRunning ? "badge-success" : "badge-muted"}`}>
                   <span
                     className={`status-dot ${botRunning ? "status-dot-on" : ""}`}
                     aria-hidden="true"
                   />
-                  {botRunning ? "Running" : "Stopped"}
+                  {botRunning ? t("bot.status.running") : t("bot.status.stopped")}
                 </span>
               </div>
               <dl className="kv-list">
                 <div>
-                  <dt>State</dt>
-                  <dd>{status?.bot_state || (botRunning ? "connected" : "offline")}</dd>
+                  <dt>{t("status.state")}</dt>
+                  <dd>
+                    {status?.bot_state ||
+                      (botRunning ? t("bot.state.connected") : t("bot.state.offline"))}
+                  </dd>
                 </div>
                 <div>
-                  <dt>Version</dt>
+                  <dt>{t("status.version")}</dt>
                   <dd>{status?.version || "—"}</dd>
                 </div>
                 <div>
-                  <dt>Web UI port</dt>
+                  <dt>{t("status.webUiPort")}</dt>
                   <dd>{port}</dd>
                 </div>
                 <div>
-                  <dt>Encryption</dt>
-                  <dd>{encryptionLabel(status)}</dd>
+                  <dt>{t("status.encryption")}</dt>
+                  <dd>{encryptionText}</dd>
                 </div>
               </dl>
             </section>
           </div>
 
           <section aria-labelledby="dashboard-counts-heading">
-            <h2 id="dashboard-counts-heading">Counts</h2>
+            <h2 id="dashboard-counts-heading">{t("counts.title")}</h2>
             {countEntries.length === 0 ? (
               <div className="card">
-                <p className="muted">No counts reported yet.</p>
+                <p className="muted">{t("counts.empty")}</p>
               </div>
             ) : (
               <div className="stat-grid">
@@ -325,7 +367,7 @@ export default function DashboardPage() {
 
           <div className="grid grid-two">
             <section className="card info-card" aria-labelledby="dashboard-outbox-heading">
-              <h2 id="dashboard-outbox-heading">Webhook outbox health</h2>
+              <h2 id="dashboard-outbox-heading">{t("outbox.title")}</h2>
               <div className="stat-grid stat-grid-compact">
                 {outboxEntries.map(([key, value]) => (
                   <div className="stat" key={key}>
@@ -336,32 +378,32 @@ export default function DashboardPage() {
               </div>
               <div className="button-row">
                 <Link className="btn btn-secondary btn-small" to="/webhooks">
-                  Open webhook deliveries
+                  {t("actions.openWebhookDeliveries")}
                 </Link>
               </div>
             </section>
 
             <section className="card info-card" aria-labelledby="dashboard-links-heading">
-              <h2 id="dashboard-links-heading">Quick links</h2>
+              <h2 id="dashboard-links-heading">{t("quickLinks.title")}</h2>
               <div className="quick-links">
-                <Link to="/discord">Discord connection & roles</Link>
-                <Link to="/media">Media stack services</Link>
-                <Link to="/lifecycle">Onboarding & lifecycle</Link>
-                <Link to="/security">Security & encryption</Link>
-                <Link to="/docs">Documentation</Link>
-                <Link to="/advanced">Logs & maintenance</Link>
+                <Link to="/discord">{t("links.discord")}</Link>
+                <Link to="/media">{t("links.media")}</Link>
+                <Link to="/lifecycle">{t("links.lifecycle")}</Link>
+                <Link to="/security">{t("links.security")}</Link>
+                <Link to="/docs">{t("links.docs")}</Link>
+                <Link to="/advanced">{t("links.advanced")}</Link>
               </div>
             </section>
           </div>
 
           <section className="card info-card" aria-labelledby="dashboard-events-heading">
-            <h2 id="dashboard-events-heading">Recent audit events</h2>
+            <h2 id="dashboard-events-heading">{t("events.title")}</h2>
             {events.length === 0 ? (
-              <p className="muted">No recent events yet.</p>
+              <p className="muted">{t("events.empty")}</p>
             ) : (
               <ul className="event-list">
                 {events.map((event, index) => {
-                  const type = eventType(event);
+                  const type = eventType(event) ?? t("events.fallbackType");
                   const timestamp = eventTimestamp(event);
                   const summary = eventSummary(event);
                   return (

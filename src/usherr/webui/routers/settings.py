@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from ... import __version__
 from ...config import ConfigError
+from ...i18n import translate
 from ...settings_store import SECRET_KEYS, SETTING_KEYS
 from ..auth import (
     PERMISSION_SECURITY_MANAGE,
@@ -20,7 +21,12 @@ from ..auth import (
     require_permission,
 )
 from ..schemas import BulkSettingsRequest, SettingUpdateRequest
-from . import config_store_of, get_runtime, validation_error_response
+from . import (
+    config_store_of,
+    get_runtime,
+    request_locale,
+    validation_error_response,
+)
 
 log = logging.getLogger("usherr.webui.settings")
 
@@ -59,8 +65,9 @@ async def get_settings(
     _session: dict[str, Any] = _dep_settings_read,
 ) -> dict[str, Any]:
     runtime = get_runtime(request)
+    locale = request_locale(request)
     store = config_store_of(runtime)
-    groups = await store.grouped_view()
+    groups = await store.grouped_view(locale=locale)
     return {
         "groups": _enrich_groups(groups),
         "encryption_status": await store.encryption_status_for_api(),
@@ -77,16 +84,45 @@ async def update_setting(
     _sid: str = Depends(require_csrf),
 ) -> Any:
     runtime = get_runtime(request)
+    locale = request_locale(request)
     store = config_store_of(runtime)
+    if key not in SETTING_KEYS:
+        raise HTTPException(
+            status_code=404,
+            detail=translate(
+                "api.http.unknownSettingKey",
+                locale=locale,
+                default="unknown setting key: {{setting}}",
+                setting=key,
+            ),
+        )
+    if key in _BOOTSTRAP_ONLY:
+        raise HTTPException(
+            status_code=404,
+            detail=translate(
+                "api.http.bootstrapOnlySetting",
+                locale=locale,
+                default="setting '{{setting}}' is bootstrap-only and cannot be stored",
+                setting=key,
+            ),
+        )
     try:
-        await store.set_value(key, payload.value, source="ui")
+        await store.set_value(key, payload.value, source="ui", locale=locale)
     except ConfigError as exc:
-        return validation_error_response(exc.errors)
+        return validation_error_response(exc.errors, locale)
     except ValueError as exc:
-        message = str(exc)
-        if "unknown setting key" in message or "bootstrap-only" in message:
-            raise HTTPException(status_code=404, detail=message) from exc
-        return validation_error_response([f"setting '{key}': {message}"])
+        return validation_error_response(
+            [
+                translate(
+                    "api.validation.setting",
+                    locale=locale,
+                    default="setting '{{setting}}': {{message}}",
+                    setting=key,
+                    message=str(exc),
+                )
+            ],
+            locale,
+        )
     reload_settings = getattr(runtime, "reload_settings", None)
     if callable(reload_settings):
         await reload_settings()
@@ -101,13 +137,14 @@ async def bulk_update_settings(
     _sid: str = Depends(require_csrf),
 ) -> Any:
     runtime = get_runtime(request)
+    locale = request_locale(request)
     store = config_store_of(runtime)
     try:
-        await store.set_values(payload.values, source="ui")
+        await store.set_values(payload.values, source="ui", locale=locale)
     except ConfigError as exc:
-        return validation_error_response(exc.errors)
+        return validation_error_response(exc.errors, locale)
     except ValueError as exc:
-        return validation_error_response([str(exc)])
+        return validation_error_response([str(exc)], locale)
     reload_settings = getattr(runtime, "reload_settings", None)
     if callable(reload_settings):
         await reload_settings()
@@ -121,8 +158,9 @@ async def apply_encryption(
     _sid: str = Depends(require_csrf),
 ) -> dict[str, Any]:
     runtime = get_runtime(request)
+    locale = request_locale(request)
     jobs = runtime.jobs
-    job_id = await jobs.submit("apply_encryption")
+    job_id = await jobs.submit("apply_encryption", locale=locale)
     return {"job_id": job_id}
 
 
@@ -132,8 +170,16 @@ async def reveal_setting(
     request: Request,
     _session: dict[str, Any] = _dep_security_reveal,
 ) -> dict[str, Any]:
+    locale = request_locale(request)
     if key not in SECRET_KEYS:
-        raise HTTPException(status_code=404, detail="not a secret setting")
+        raise HTTPException(
+            status_code=404,
+            detail=translate(
+                "api.http.notASecretSetting",
+                locale=locale,
+                default="not a secret setting",
+            ),
+        )
     runtime = get_runtime(request)
     store = config_store_of(runtime)
     value = await store.reveal_secret(key)
@@ -147,11 +193,19 @@ async def export_settings(
     include_secrets: bool = Query(default=False),
     session: dict[str, Any] = _dep_settings_read,
 ) -> dict[str, Any]:
+    locale = request_locale(request)
     if include_secrets and not has_permission(session["user"], PERMISSION_SECURITY_REVEAL):
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+        raise HTTPException(
+            status_code=403,
+            detail=translate(
+                "api.auth.insufficientPermissions",
+                locale=locale,
+                default="Insufficient permissions",
+            ),
+        )
     runtime = get_runtime(request)
     store = config_store_of(runtime)
-    groups = await store.grouped_view()
+    groups = await store.grouped_view(locale=locale)
     entries: dict[str, dict[str, Any]] = {}
     for group_entries in groups.values():
         for entry in group_entries:

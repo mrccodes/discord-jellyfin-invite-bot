@@ -6,6 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 from tests.unit.test_onboarding import (
+    PREFIX_A,
+    PREFIX_B,
+    SYNTH_A,
+    SYNTH_B,
     FakeJellyfin,
     FakeQuestorr,
     FakeSeerr,
@@ -13,9 +17,11 @@ from tests.unit.test_onboarding import (
     _events,
     _gate_hook,
     _seed_pending_invite,
+    install_synthetic_locale,
     make_onboarding,
     make_target,
     make_webhooks,
+    synthetic_bot,
 )
 from usherr.clients.http import ApiError
 from usherr.clients.webhooks import DeliveryResponse
@@ -330,3 +336,111 @@ async def test_on_member_join_reinvites_historical_used_statuses(
     assert new_inv["status"] == "pending"
     assert new_inv["wizarr_invite_id"] == "66"
     assert any("https://join.test/j/c66" in dm["text"] for dm in fake_notifier.dms)
+
+
+async def test_on_member_join_auto_invite_dm_uses_stored_user_locale(
+    make_settings, repository, fake_notifier, fake_clock, monkeypatch
+) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, synthetic_bot(PREFIX_A))
+    install_synthetic_locale(monkeypatch, SYNTH_B, synthetic_bot(PREFIX_B))
+    settings = make_settings(discord_locale=SYNTH_B, default_locale=SYNTH_B)
+    fakes = _fakes()
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    membership, _ = _services(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+    await repository.upsert_user(discord_user_id="123", status="pending", locale=SYNTH_A)
+
+    result = await membership.on_member_join(make_target())
+    assert result.ok is True
+    dms = [dm["text"] for dm in fake_notifier.dms if dm["discord_id"] == "123"]
+    assert dms, "auto-invite DM was not sent"
+    assert any(text.startswith(f"[{PREFIX_A}] hi Alice") for text in dms)
+    assert any(f"[{PREFIX_A}] single use 1" in text for text in dms)
+    assert not any(f"[{PREFIX_B}] hi" in text for text in dms)
+
+
+@pytest.mark.parametrize("seed_row", [True, False])
+async def test_on_member_join_auto_invite_dm_null_or_missing_locale_uses_discord_locale(
+    make_settings,
+    repository,
+    fake_notifier,
+    fake_clock,
+    monkeypatch,
+    seed_row: bool,
+) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, synthetic_bot(PREFIX_A))
+    install_synthetic_locale(monkeypatch, SYNTH_B, synthetic_bot(PREFIX_B))
+    settings = make_settings(discord_locale=SYNTH_B, default_locale=SYNTH_A)
+    fakes = _fakes()
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    membership, _ = _services(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+    if seed_row:
+        # Stored locale column left NULL.
+        await repository.upsert_user(discord_user_id="123", status="pending")
+
+    result = await membership.on_member_join(make_target())
+    assert result.ok is True
+    dms = [dm["text"] for dm in fake_notifier.dms if dm["discord_id"] == "123"]
+    assert dms, "auto-invite DM was not sent"
+    assert any(text.startswith(f"[{PREFIX_B}] hi Alice") for text in dms)
+    assert not any(f"[{PREFIX_A}] hi" in text for text in dms)
+    assert not any("{{" in text or "bot." in text for text in dms)
+
+
+async def test_on_member_join_auto_invite_dm_falls_back_to_english_not_webui_default(
+    make_settings, repository, fake_notifier, fake_clock, monkeypatch
+) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, synthetic_bot(PREFIX_A))
+    install_synthetic_locale(monkeypatch, SYNTH_B, synthetic_bot(PREFIX_B))
+    settings = make_settings(discord_locale="fr-FR", default_locale=SYNTH_A)
+    fakes = _fakes()
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    membership, _ = _services(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+
+    result = await membership.on_member_join(make_target())
+    assert result.ok is True
+    dms = [dm["text"] for dm in fake_notifier.dms if dm["discord_id"] == "123"]
+    assert dms, "auto-invite DM was not sent"
+    assert any(text.startswith("Hi Alice! Here is your personal invite link:") for text in dms)
+    assert any("This link is single-use and expires in 1 day(s)." in text for text in dms)
+    assert not any(f"[{PREFIX_A}]" in text for text in dms)
+
+
+async def test_on_member_join_pending_resend_dm_locale_selection(
+    make_settings, repository, fake_notifier, fake_clock, monkeypatch
+) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, synthetic_bot(PREFIX_A))
+    install_synthetic_locale(monkeypatch, SYNTH_B, synthetic_bot(PREFIX_B))
+    settings = make_settings(discord_locale=SYNTH_B, default_locale=SYNTH_A)
+    fakes = _fakes()
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    membership, _ = _services(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+    await _seed_pending_invite(repository)
+    await repository.upsert_user(discord_user_id="123", locale=SYNTH_A)
+    fakes.wizarr.invitations = [{"id": 55, "code": "c55", "url": "/j/c55", "status": "pending"}]
+
+    result = await membership.on_member_join(make_target())
+    assert result.ok is True
+    dms = [dm["text"] for dm in fake_notifier.dms if dm["discord_id"] == "123"]
+    assert dms, "pending invite DM was not sent"
+    assert any(text.startswith(f"[{PREFIX_A}] hi Alice") for text in dms)
+
+
+async def test_on_member_join_admin_notice_uses_discord_locale(
+    make_settings, repository, fake_notifier, fake_clock, monkeypatch
+) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, synthetic_bot(PREFIX_A))
+    install_synthetic_locale(monkeypatch, SYNTH_B, synthetic_bot(PREFIX_B))
+    settings = make_settings(discord_locale=SYNTH_B, default_locale=SYNTH_A)
+    fakes = _fakes()
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    membership, _ = _services(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+    await repository.upsert_user(discord_user_id="123", status="pending", locale=SYNTH_A)
+    fakes.wizarr.create_error = RuntimeError("boom")
+
+    result = await membership.on_member_join(make_target())
+    assert result.ok is False
+    assert any(
+        f"[{PREFIX_B}] admin auto invite failed <@123> alice boom" in msg
+        for msg in fake_notifier.admin_messages
+    )
+    assert not any(f"[{PREFIX_A}] admin" in msg for msg in fake_notifier.admin_messages)

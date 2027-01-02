@@ -17,7 +17,7 @@ from ..auth import (
     require_csrf,
     require_permission,
 )
-from . import config_store_of, get_runtime, runtime_setup_complete
+from . import bot_error_text, config_store_of, get_runtime, request_locale, runtime_setup_complete
 
 router = APIRouter(tags=["system"])
 
@@ -116,7 +116,7 @@ async def system_status(
         last_events.append(row)
 
     bot_state = str(getattr(runtime, "bot_state", "stopped"))
-    bot_error = getattr(runtime, "bot_error", None)
+    bot_error = bot_error_text(runtime, locale=request_locale(request))
     bot_running = bool(getattr(runtime, "bot_running", bot_state == "running"))
     bootstrap = getattr(runtime, "bootstrap", None)
     web_ui_port = getattr(bootstrap, "web_ui_port", None)

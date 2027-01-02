@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import { EncryptionBadge, SettingsGroup } from "../components/SettingsGroup";
@@ -6,6 +7,7 @@ import { useSettingsData } from "../hooks/useSettingsData";
 import { envSeededFrom, groupEntries } from "../utils/settings";
 
 export default function SecurityPage() {
+  const { t } = useTranslation("settings");
   const { data, loading, error, reload } = useSettingsData();
 
   const entries = groupEntries(data, "webui");
@@ -16,48 +18,55 @@ export default function SecurityPage() {
     <div className="page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Security</p>
-          <h1>Encryption, access & data</h1>
-          <p className="muted">
-            Protect secrets at rest, review Web UI access, and make sure the data directory is
-            persisted and writable.
-          </p>
+          <p className="eyebrow">{t("pages.security.eyebrow")}</p>
+          <h1>{t("pages.security.title")}</h1>
+          <p className="muted">{t("pages.security.description")}</p>
         </div>
         <EncryptionBadge status={encryption} />
       </div>
 
       <div className="grid grid-two">
         <section className="card info-card" aria-labelledby="encryption-heading">
-          <h2 id="encryption-heading">Encryption at rest</h2>
+          <h2 id="encryption-heading">{t("pages.security.encryptionHeading")}</h2>
           {encryption.enabled ? (
             <p>
-              <span className="badge badge-success">Encryption enabled</span> Sensitive settings
-              are encrypted with AES-256-GCM using your operator-supplied key.
+              <span className="badge badge-success">{t("badges.encryptionEnabled")}</span>{" "}
+              {t("pages.security.encryptionEnabledDetail")}
             </p>
           ) : (
             <div className="banner banner-warn">
               <div>
-                <strong>Encryption is off.</strong> Secrets are stored in plaintext until you add a
-                32-character key to <code>.env</code> as <code>USHERR_ENCRYPTION_KEY</code> and
-                restart the container.
+                <strong>{t("pages.security.encryptionOffTitle")}</strong>{" "}
+                {t("pages.security.encryptionOffDetail", {
+                  file: ".env",
+                  variable: "USHERR_ENCRYPTION_KEY",
+                })}
               </div>
             </div>
           )}
           <p className="muted">
-            Key configured: <strong>{encryption.key_configured ? "Yes" : "No"}</strong> · Encrypted
-            secrets: <strong>{Number(encryption.encrypted_secrets ?? 0)}</strong> · Plaintext
-            secrets: <strong>{Number(encryption.plaintext_secrets ?? 0)}</strong>
+            {t("pages.security.keyConfigured", {
+              value: encryption.key_configured ? t("values.yes") : t("values.no"),
+            })}
+            {" · "}
+            {t("pages.security.encryptedSecrets", {
+              value: String(Number(encryption.encrypted_secrets ?? 0)),
+            })}
+            {" · "}
+            {t("pages.security.plaintextSecrets", {
+              value: String(Number(encryption.plaintext_secrets ?? 0)),
+            })}
           </p>
           <p className="help-text">
-            usherr never ships or generates a default key. Use the setup wizard on{" "}
-            <Link to="/setup">Setup</Link> to generate a candidate key, paste it into{" "}
-            <code>.env</code>, then restart the container before applying encryption.
+            {t("pages.security.encryptionHelpPrefix")}{" "}
+            <Link to="/setup">{t("links.setup")}</Link>{" "}
+            {t("pages.security.encryptionHelpAfterLink", { file: ".env" })}
           </p>
           <div className="button-row">
             <JobActionButton
               kind="apply_encryption"
-              label="Apply encryption to stored secrets"
-              successMessage="Stored secrets are now encrypted."
+              label={t("pages.security.applyEncryption")}
+              successMessage={t("pages.security.applyEncryptionSuccess")}
               disabled={
                 !encryption.enabled || Number(encryption.plaintext_secrets ?? 0) === 0
               }
@@ -69,53 +78,57 @@ export default function SecurityPage() {
               onClick={() => void reload()}
               disabled={loading}
             >
-              Refresh status
+              {t("actions.refreshStatus")}
             </button>
           </div>
         </section>
 
         <section className="card info-card" aria-labelledby="data-permissions-heading">
-          <h2 id="data-permissions-heading">Data directory permissions</h2>
+          <h2 id="data-permissions-heading">{t("pages.security.dataPermissionsTitle")}</h2>
           <p className="muted">
-            All state, settings, webhooks and the SQLite database live under{" "}
-            <code>DATA_DIR</code> (default <code>/data</code>). The container runs as UID/GID{" "}
-            <strong>568</strong> by default; make sure the host directory is owned by that user.
+            {t("pages.security.dataPermissionsDescription", {
+              dataDir: "DATA_DIR",
+              defaultDir: "/data",
+              uid: "568",
+            })}
           </p>
           <pre className="code-block">
             {`mkdir -p ./data\nsudo chown -R 568:568 ./data\nsudo chmod -R u+rwX,g+rwX ./data`}
           </pre>
           <p className="help-text">
-            If you changed <code>user:</code> in Compose, use that UID/GID instead. The Web UI
-            listens on port <strong>8701</strong> by default (<code>WEB_UI_PORT</code>).
+            {t("pages.security.dataPermissionsHelp", {
+              composeUser: "user:",
+              port: "8701",
+              envVar: "WEB_UI_PORT",
+            })}
           </p>
         </section>
       </div>
 
       <section className="card info-card" aria-labelledby="accounts-heading">
-        <h2 id="accounts-heading">Web UI users and sessions</h2>
+        <h2 id="accounts-heading">{t("pages.security.usersSessionsTitle")}</h2>
         <p className="muted">
-          Every Web UI account signs in with its own username and password. Sessions are stored on
-          the server with a 30-day sliding expiry and there is no idle timeout, so a long setup or
-          overnight browser tab will not log you out. Use <strong>Sign out</strong> in the sidebar
-          to end a session immediately.
+          {t("pages.security.usersSessionsDetail", { action: t("links.signOut") })}
         </p>
         <p className="help-text">
-          Administrators manage accounts, permission checkboxes and presets on{" "}
-          <Link to="/users">Users</Link>. Any signed-in user can change their own password on{" "}
-          <Link to="/account">My account</Link>; changing it revokes your other sessions.
+          {t("pages.security.usersSessionsHelpPrefix")}{" "}
+          <Link to="/users">{t("links.users")}</Link>.{" "}
+          {t("pages.security.usersSessionsHelpAfterUsers")}{" "}
+          <Link to="/account">{t("links.myAccount")}</Link>
+          {t("pages.security.usersSessionsHelpSuffix")}
         </p>
       </section>
 
       <section aria-labelledby="webui-settings-heading">
-        <h2 id="webui-settings-heading">Web UI settings</h2>
+        <h2 id="webui-settings-heading">{t("pages.security.webUiSettingsTitle")}</h2>
         <p className="muted">
-          Revealing a secret returns its plaintext once and writes an audit line to the server
-          logs (see <Link to="/advanced">Advanced → Logs</Link>).
+          {t("pages.security.revealAuditPrefix")}{" "}
+          <Link to="/advanced">{t("links.advancedLogs")}</Link>).
         </p>
         {loading && !data && (
           <div className="card loading-card">
             <div className="spinner" aria-hidden="true" />
-            <span>Loading security settings…</span>
+            <span>{t("pages.security.loading")}</span>
           </div>
         )}
         {error && (
@@ -126,7 +139,7 @@ export default function SecurityPage() {
               className="btn btn-secondary btn-small"
               onClick={() => void reload()}
             >
-              Retry
+              {t("actions.retry")}
             </button>
           </div>
         )}
@@ -135,7 +148,7 @@ export default function SecurityPage() {
         )}
         {data && entries.length === 0 && (
           <div className="card">
-            <p className="muted">No Web UI settings are available yet.</p>
+            <p className="muted">{t("pages.security.empty")}</p>
           </div>
         )}
       </section>

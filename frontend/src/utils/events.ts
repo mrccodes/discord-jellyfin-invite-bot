@@ -1,19 +1,71 @@
-export const EVENT_CATALOG: Array<{ name: string; label: string; group: string }> = [
-  { name: "onboarding.requested", label: "Onboarding requested (gate-capable)", group: "Onboarding" },
-  { name: "invite.created", label: "Invite created", group: "Onboarding" },
-  { name: "invite.redeemed", label: "Invite redeemed", group: "Onboarding" },
-  { name: "user.mapped", label: "User mapped", group: "Onboarding" },
-  { name: "user.suspended", label: "User suspended", group: "Lifecycle" },
-  { name: "user.unsuspended", label: "User unsuspended", group: "Lifecycle" },
-  { name: "user.kicked", label: "User kicked", group: "Lifecycle" },
-  { name: "user.guestpass.granted", label: "Guest pass granted", group: "Lifecycle" },
-  { name: "user.guestpass.expired", label: "Guest pass expired", group: "Lifecycle" },
-  { name: "user.blocklisted", label: "User blocklisted", group: "Lifecycle" },
-  { name: "user.unblocked", label: "User unblocked", group: "Lifecycle" },
-  { name: "member.joined", label: "Member joined", group: "Membership" },
-  { name: "member.left", label: "Member left", group: "Membership" },
-  { name: "member.role_lost", label: "Watched role lost", group: "Membership" },
+import i18n from "../i18n";
+
+export type WebhookEventGroup = "onboarding" | "lifecycle" | "membership";
+
+export const EVENT_CATALOG: Array<{ name: string; group: WebhookEventGroup }> = [
+  { name: "onboarding.requested", group: "onboarding" },
+  { name: "invite.created", group: "onboarding" },
+  { name: "invite.redeemed", group: "onboarding" },
+  { name: "user.mapped", group: "onboarding" },
+  { name: "user.suspended", group: "lifecycle" },
+  { name: "user.unsuspended", group: "lifecycle" },
+  { name: "user.kicked", group: "lifecycle" },
+  { name: "user.guestpass.granted", group: "lifecycle" },
+  { name: "user.guestpass.expired", group: "lifecycle" },
+  { name: "user.blocklisted", group: "lifecycle" },
+  { name: "user.unblocked", group: "lifecycle" },
+  { name: "member.joined", group: "membership" },
+  { name: "member.left", group: "membership" },
+  { name: "member.role_lost", group: "membership" },
 ];
+
+export function eventLabel(name: string): string {
+  switch (name) {
+    case "onboarding.requested":
+      return i18n.t("webhooks:events.onboardingRequested");
+    case "invite.created":
+      return i18n.t("webhooks:events.inviteCreated");
+    case "invite.redeemed":
+      return i18n.t("webhooks:events.inviteRedeemed");
+    case "user.mapped":
+      return i18n.t("webhooks:events.userMapped");
+    case "user.suspended":
+      return i18n.t("webhooks:events.userSuspended");
+    case "user.unsuspended":
+      return i18n.t("webhooks:events.userUnsuspended");
+    case "user.kicked":
+      return i18n.t("webhooks:events.userKicked");
+    case "user.guestpass.granted":
+      return i18n.t("webhooks:events.guestpassGranted");
+    case "user.guestpass.expired":
+      return i18n.t("webhooks:events.guestpassExpired");
+    case "user.blocklisted":
+      return i18n.t("webhooks:events.userBlocklisted");
+    case "user.unblocked":
+      return i18n.t("webhooks:events.userUnblocked");
+    case "member.joined":
+      return i18n.t("webhooks:events.memberJoined");
+    case "member.left":
+      return i18n.t("webhooks:events.memberLeft");
+    case "member.role_lost":
+      return i18n.t("webhooks:events.memberRoleLost");
+    default:
+      return name;
+  }
+}
+
+export function eventGroupLabel(group: WebhookEventGroup): string {
+  switch (group) {
+    case "onboarding":
+      return i18n.t("webhooks:events.groups.onboarding");
+    case "lifecycle":
+      return i18n.t("webhooks:events.groups.lifecycle");
+    case "membership":
+      return i18n.t("webhooks:events.groups.membership");
+    default:
+      return group;
+  }
+}
 
 export const ALL_EVENTS = "*";
 
@@ -104,7 +156,7 @@ export function previewWebhookPayload(
   try {
     parsed = JSON.parse(text);
   } catch {
-    return { ok: false, output: "", error: "Payload template must be valid JSON." };
+    return { ok: false, output: "", error: i18n.t("webhooks:validation.payloadJson") };
   }
   return {
     ok: true,

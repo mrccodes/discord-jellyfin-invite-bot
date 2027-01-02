@@ -18,6 +18,7 @@ from .clock import Clock, SystemClock
 from .cogs.admin import AdminCog
 from .cogs.invites import InvitesCog
 from .cogs.listeners import ListenersCog
+from .cogs.translator import CatalogTranslator
 from .config import Settings
 from .notifications import DiscordNotifier, Notifier
 from .scheduler import Scheduler
@@ -166,6 +167,7 @@ class UsherrBot(commands.Bot):
             self.scheduler = scheduler
             scheduler.start()
 
+        await self.tree.set_translator(CatalogTranslator(lambda: self.settings))
         await self.add_cog(InvitesCog(self))
         await self.add_cog(AdminCog(self))
         await self.add_cog(ListenersCog(self))

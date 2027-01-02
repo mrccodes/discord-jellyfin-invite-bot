@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { api } from "../api/client";
 import { SettingsGroup } from "../components/SettingsGroup";
@@ -27,6 +28,7 @@ function normalizeLogs(raw: unknown): string[] {
 }
 
 export default function AdvancedPage() {
+  const { t } = useTranslation("advanced");
   const { data, loading, error, reload } = useSettingsData();
   const { pushToast } = useToast();
   const [logs, setLogs] = useState<string[]>([]);
@@ -67,7 +69,7 @@ export default function AdvancedPage() {
     try {
       const exported = await api.exportSettings(includeSecrets);
       setExportPreview(JSON.stringify(exported, null, 2));
-      pushToast("Configuration exported.", "success");
+      pushToast(t("toast.exported"), "success");
     } catch (caught) {
       const message = errorToMessage(caught);
       setExportError(message);
@@ -94,9 +96,9 @@ export default function AdvancedPage() {
     if (!exportPreview) return;
     try {
       await navigator.clipboard.writeText(exportPreview);
-      pushToast("Export copied to clipboard.", "success");
+      pushToast(t("toast.exportCopied"), "success");
     } catch {
-      pushToast("Clipboard is not available in this browser.", "warning");
+      pushToast(t("toast.clipboardUnavailable"), "warning");
     }
   };
 
@@ -104,7 +106,7 @@ export default function AdvancedPage() {
     setRestarting(true);
     try {
       await api.restartBot();
-      pushToast("Bot restart requested.", "success");
+      pushToast(t("toast.botRestartRequested"), "success");
     } catch (caught) {
       pushToast(errorToMessage(caught), "error");
     } finally {
@@ -116,24 +118,20 @@ export default function AdvancedPage() {
     <div className="page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Advanced</p>
-          <h1>Environment, export, logs & maintenance</h1>
-          <p className="muted">
-            Inspect imported environment settings, legacy migration options, configuration export,
-            server logs and bot lifecycle.
-          </p>
+          <p className="eyebrow">{t("header.eyebrow")}</p>
+          <h1>{t("header.title")}</h1>
+          <p className="muted">{t("header.description")}</p>
         </div>
       </div>
 
       <div className="grid grid-two">
         <section className="card info-card" aria-labelledby="env-import-heading">
-          <h2 id="env-import-heading">Environment import status</h2>
+          <h2 id="env-import-heading">{t("envImport.title")}</h2>
           {envSeeded.length > 0 ? (
             <>
               <p className="muted">
-                These legacy environment variables were seeded into the database on first start.
-                They are safe to remove from <code>.env</code> once you have confirmed the values
-                in the UI.
+                {t("envImport.seededBeforeCode")} <code>.env</code>{" "}
+                {t("envImport.seededAfterCode")}
               </p>
               <div className="chips">
                 {envSeeded.map((name) => (
@@ -144,23 +142,22 @@ export default function AdvancedPage() {
               </div>
             </>
           ) : (
-            <p className="muted">
-              No legacy environment variables were imported. Everything is managed in the Web UI.
-            </p>
+            <p className="muted">{t("envImport.empty")}</p>
           )}
           <p className="help-text">
-            Legacy channel-hiding compatibility:{" "}
-            <strong>{seeding.legacy_hide_compat ? "Enabled" : "Not needed"}</strong>. Role swap is
-            the recommended channel-access model.
+            {t("envImport.legacyCompatBeforeStatus")}{" "}
+            <strong>
+              {seeding.legacy_hide_compat
+                ? t("envImport.legacyCompatEnabled")
+                : t("envImport.legacyCompatNotNeeded")}
+            </strong>
+            {t("envImport.legacyCompatAfterStatus")}
           </p>
         </section>
 
         <section className="card info-card" aria-labelledby="bot-maintenance-heading">
-          <h2 id="bot-maintenance-heading">Bot maintenance</h2>
-          <p className="muted">
-            Restart the Discord bot in-process after changing gateway, channel or role settings.
-            The Web UI stays available while the bot reconnects.
-          </p>
+          <h2 id="bot-maintenance-heading">{t("botMaintenance.title")}</h2>
+          <p className="muted">{t("botMaintenance.description")}</p>
           <div className="button-row">
             <button
               type="button"
@@ -168,29 +165,26 @@ export default function AdvancedPage() {
               onClick={() => void restartBot()}
               disabled={restarting}
             >
-              {restarting ? "Restarting bot…" : "Restart Discord bot"}
+              {restarting ? t("actions.restartingBot") : t("actions.restartBot")}
             </button>
           </div>
           <p className="help-text">
-            Configuration checks (equivalent to <code>--check-config</code>) run automatically on
-            startup; results are shown in the dashboard and setup wizard.
+            {t("botMaintenance.helpBeforeCode")} <code>--check-config</code>
+            {t("botMaintenance.helpAfterCode")}
           </p>
         </section>
       </div>
 
       <section className="card info-card" aria-labelledby="export-heading">
-        <h2 id="export-heading">Configuration export</h2>
-        <p className="muted">
-          Download the effective settings as JSON. Secrets stay redacted unless you explicitly opt
-          in — treat exports that include secrets as sensitive files.
-        </p>
+        <h2 id="export-heading">{t("export.title")}</h2>
+        <p className="muted">{t("export.description")}</p>
         <label className="checkbox-row">
           <input
             type="checkbox"
             checked={includeSecrets}
             onChange={(event) => setIncludeSecrets(event.target.checked)}
           />
-          <span>Include secret values (not recommended)</span>
+          <span>{t("export.includeSecrets")}</span>
         </label>
         <div className="button-row">
           <button
@@ -199,15 +193,15 @@ export default function AdvancedPage() {
             onClick={() => void runExport()}
             disabled={exporting}
           >
-            {exporting ? "Exporting…" : "Export config JSON"}
+            {exporting ? t("actions.exporting") : t("actions.exportConfig")}
           </button>
           {exportPreview && (
             <>
               <button type="button" className="btn btn-secondary" onClick={downloadExport}>
-                Download JSON
+                {t("actions.downloadJson")}
               </button>
               <button type="button" className="btn btn-secondary" onClick={() => void copyExport()}>
-                Copy JSON
+                {t("actions.copyJson")}
               </button>
             </>
           )}
@@ -225,15 +219,12 @@ export default function AdvancedPage() {
       </section>
 
       <section aria-labelledby="legacy-settings-heading">
-        <h2 id="legacy-settings-heading">Legacy settings</h2>
-        <p className="muted">
-          Options kept for installations upgraded from the original single-file bot. New installs
-          can ignore this section.
-        </p>
+        <h2 id="legacy-settings-heading">{t("legacy.title")}</h2>
+        <p className="muted">{t("legacy.description")}</p>
         {loading && !data && (
           <div className="card loading-card">
             <div className="spinner" aria-hidden="true" />
-            <span>Loading legacy settings…</span>
+            <span>{t("legacy.loading")}</span>
           </div>
         )}
         {error && (
@@ -244,7 +235,7 @@ export default function AdvancedPage() {
               className="btn btn-secondary btn-small"
               onClick={() => void reload()}
             >
-              Retry
+              {t("actions.retry")}
             </button>
           </div>
         )}
@@ -253,7 +244,7 @@ export default function AdvancedPage() {
         ) : (
           data && (
             <div className="card">
-              <p className="muted">No legacy settings are present.</p>
+              <p className="muted">{t("legacy.empty")}</p>
             </div>
           )
         )}
@@ -261,10 +252,12 @@ export default function AdvancedPage() {
 
       <section className="card info-card" aria-labelledby="logs-heading">
         <div className="setting-header">
-          <h2 id="logs-heading">Server logs</h2>
+          <h2 id="logs-heading">{t("logs.title")}</h2>
           <div className="button-row">
             {logsUpdatedAt && (
-              <span className="muted small">Updated {formatDate(logsUpdatedAt)}</span>
+              <span className="muted small">
+                {t("logs.updated", { date: formatDate(logsUpdatedAt) })}
+              </span>
             )}
             <button
               type="button"
@@ -272,7 +265,7 @@ export default function AdvancedPage() {
               onClick={() => void loadLogs()}
               disabled={logsLoading}
             >
-              {logsLoading ? "Refreshing…" : "Refresh logs"}
+              {logsLoading ? t("actions.refreshing") : t("actions.refreshLogs")}
             </button>
           </div>
         </div>
@@ -282,7 +275,7 @@ export default function AdvancedPage() {
           </div>
         )}
         {logs.length === 0 && !logsLoading && !logsError ? (
-          <p className="muted">No log lines returned.</p>
+          <p className="muted">{t("logs.empty")}</p>
         ) : (
           <pre className="code-block log-viewer" data-testid="log-viewer">
             {logs.join("\n")}

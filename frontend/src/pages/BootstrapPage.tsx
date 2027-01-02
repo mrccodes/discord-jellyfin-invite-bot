@@ -1,10 +1,13 @@
 import { useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 
 import { api } from "../api/client";
+import { LanguageSelector } from "../components/LanguageSelector";
 import { useSession } from "../state/SessionContext";
 import { errorToMessage } from "../utils/format";
 
 export default function BootstrapPage() {
+  const { t } = useTranslation("common");
   const { refresh } = useSession();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -17,15 +20,15 @@ export default function BootstrapPage() {
     setError(null);
     const cleanUsername = username.trim();
     if (!cleanUsername) {
-      setError("Enter a username for the admin account.");
+      setError(t("bootstrap.errorUsername"));
       return;
     }
     if (password.length < 12) {
-      setError("Password must be at least 12 characters long.");
+      setError(t("bootstrap.errorPasswordLength"));
       return;
     }
     if (password !== confirmPassword) {
-      setError("The passwords do not match.");
+      setError(t("bootstrap.errorMismatch"));
       return;
     }
     setSubmitting(true);
@@ -43,6 +46,9 @@ export default function BootstrapPage() {
 
   return (
     <div className="auth-gate">
+      <div className="auth-locale">
+        <LanguageSelector />
+      </div>
       <form className="card auth-card" onSubmit={(event) => void submit(event)}>
         <div className="sidebar-brand">
           <img
@@ -59,17 +65,14 @@ export default function BootstrapPage() {
           />
           <div>
             <strong>usherr</strong>
-            <span className="brand-sub">Media access, in order.</span>
+            <span className="brand-sub">{t("brand.tagline")}</span>
           </div>
         </div>
-        <h1>Create admin account</h1>
-        <p className="muted">
-          This usherr instance has no Web UI users yet. Create the first administrator account to
-          continue. You will be signed in automatically.
-        </p>
+        <h1>{t("bootstrap.title")}</h1>
+        <p className="muted">{t("bootstrap.description")}</p>
         <div className="field">
           <label className="setting-label" htmlFor="bootstrap-username">
-            Username
+            {t("bootstrap.username")}
           </label>
           <input
             id="bootstrap-username"
@@ -80,11 +83,11 @@ export default function BootstrapPage() {
             autoComplete="username"
             autoFocus
           />
-          <p className="help-text">2–32 characters: letters, digits, ".", "_" or "-".</p>
+          <p className="help-text">{t("bootstrap.usernameHelp")}</p>
         </div>
         <div className="field">
           <label className="setting-label" htmlFor="bootstrap-password">
-            Password
+            {t("bootstrap.password")}
           </label>
           <input
             id="bootstrap-password"
@@ -94,11 +97,11 @@ export default function BootstrapPage() {
             onChange={(event) => setPassword(event.target.value)}
             autoComplete="new-password"
           />
-          <p className="help-text">At least 12 characters.</p>
+          <p className="help-text">{t("bootstrap.passwordHelp")}</p>
         </div>
         <div className="field">
           <label className="setting-label" htmlFor="bootstrap-password-confirm">
-            Confirm password
+            {t("bootstrap.confirmPassword")}
           </label>
           <input
             id="bootstrap-password-confirm"
@@ -115,7 +118,7 @@ export default function BootstrapPage() {
           </p>
         )}
         <button type="submit" className="btn btn-primary btn-large" disabled={submitting}>
-          {submitting ? "Creating account…" : "Create admin account"}
+          {submitting ? t("bootstrap.submitting") : t("bootstrap.submit")}
         </button>
       </form>
     </div>

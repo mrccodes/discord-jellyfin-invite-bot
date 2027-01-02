@@ -21,6 +21,7 @@ from ..clients.webhooks import (
     unseal_header_value,
 )
 from ..clock import Clock
+from ..i18n import translate
 from ..models import Event, GateBlocked, RelayContent, RelayFile
 from ..notifications import Notifier
 from ..secrets import SecretStore
@@ -69,6 +70,24 @@ class WebhookService:
         self.load_errors: list[str] = []
         self._db_hooks_loaded = False
         self._drain_lock = asyncio.Lock()
+
+    def _admin_locale(self) -> str | None:
+        """Resolve the admin-notice locale: ``discord.locale`` -> ``en``.
+
+        ``WebhookService`` has no direct settings reference, so the configured
+        bot language is read from the notifier (``DiscordNotifier.settings`` or
+        ``RuntimeNotifier.runtime.settings``). Missing settings fall back to en.
+        """
+        notifier = self.notifier
+        settings = getattr(notifier, "settings", None)
+        if settings is None:
+            runtime = getattr(notifier, "runtime", None)
+            if runtime is not None:
+                settings = getattr(runtime, "settings", None)
+        value = getattr(settings, "discord_locale", None)
+        if isinstance(value, str) and value.strip():
+            return value
+        return None
 
     def is_enabled(self) -> bool:
         return bool(self.hooks)
@@ -168,10 +187,16 @@ class WebhookService:
         ``UsherrBot.setup_hook`` must call this once before the scheduler starts.
         """
         rows = await self.repo.recover_stale_gate_rows()
+        locale = self._admin_locale()
         for row in rows:
             await self.notifier.notify_admin(
-                f"⚠️ Webhook gate '{row['hook_name']}' was interrupted by a restart "
-                f"(event {row['event_id']}); marked failed."
+                translate(
+                    "bot.webhooks.admin.gate_interrupted",
+                    locale=locale,
+                    fallback_locale=locale,
+                    hook=row["hook_name"],
+                    event_id=row["event_id"],
+                )
             )
         if rows:
             log.warning("recovered %d interrupted gate row(s) as failed", len(rows))
@@ -322,8 +347,16 @@ class WebhookService:
             delivered_at=None,
         )
         if hook.gate_failure == "block":
+            locale = self._admin_locale()
             await self.notifier.notify_admin(
-                f"⚠️ Onboarding gate '{hook.name}' failed (event {event.id}): {final_error}"
+                translate(
+                    "bot.webhooks.admin.gate_failed",
+                    locale=locale,
+                    fallback_locale=locale,
+                    hook=hook.name,
+                    event_id=event.id,
+                    error=final_error,
+                )
             )
             raise GateBlocked(f"onboarding gate '{hook.name}' failed: {final_error}")
         log.warning("onboarding gate '%s' failed (%s); continuing", hook.name, final_error)
@@ -414,9 +447,17 @@ class WebhookService:
                         next_attempt_at=None,
                         delivered_at=None,
                     )
+                    locale = self._admin_locale()
                     await self.notifier.notify_admin(
-                        f"⚠️ Webhook '{hook_name}' failed permanently after {attempt} attempts "
-                        f"(event {event_id}): {response.error}"
+                        translate(
+                            "bot.webhooks.admin.delivery_failed",
+                            locale=locale,
+                            fallback_locale=locale,
+                            hook=hook_name,
+                            attempts=attempt,
+                            event_id=event_id,
+                            error=response.error,
+                        )
                     )
                 else:
                     delay = BACKOFF_SECONDS[min(attempt - 1, len(BACKOFF_SECONDS) - 1)]

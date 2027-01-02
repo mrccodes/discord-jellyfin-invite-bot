@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 
 import { api } from "../api/client";
 import { errorToMessage } from "../utils/format";
 
 export function ChangePasswordCard() {
+  const { t } = useTranslation("common");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
@@ -16,15 +18,15 @@ export function ChangePasswordCard() {
     setPasswordError(null);
     setPasswordMessage(null);
     if (!currentPassword) {
-      setPasswordError("Enter your current password.");
+      setPasswordError(t("changePassword.errorCurrentRequired"));
       return;
     }
     if (newPassword.length < 12) {
-      setPasswordError("New password must be at least 12 characters long.");
+      setPasswordError(t("changePassword.errorLength"));
       return;
     }
     if (newPassword !== confirmNewPassword) {
-      setPasswordError("The new passwords do not match.");
+      setPasswordError(t("changePassword.errorMismatch"));
       return;
     }
     setSavingPassword(true);
@@ -33,7 +35,7 @@ export function ChangePasswordCard() {
       setCurrentPassword("");
       setNewPassword("");
       setConfirmNewPassword("");
-      setPasswordMessage("Password updated. Other sessions were signed out.");
+      setPasswordMessage(t("changePassword.success"));
     } catch (caught) {
       setPasswordError(errorToMessage(caught));
     } finally {
@@ -43,14 +45,12 @@ export function ChangePasswordCard() {
 
   return (
     <section className="card" aria-labelledby="change-password-heading">
-      <h2 id="change-password-heading">Change your password</h2>
-      <p className="muted">
-        Changing your password keeps this session signed in and revokes your other sessions.
-      </p>
+      <h2 id="change-password-heading">{t("changePassword.title")}</h2>
+      <p className="muted">{t("changePassword.description")}</p>
       <form className="password-form" onSubmit={(event) => void submitPasswordChange(event)}>
         <div className="field">
           <label className="setting-label" htmlFor="current-password">
-            Current password
+            {t("changePassword.currentPassword")}
           </label>
           <input
             id="current-password"
@@ -60,11 +60,11 @@ export function ChangePasswordCard() {
             onChange={(event) => setCurrentPassword(event.target.value)}
             autoComplete="current-password"
           />
-          <p className="help-text">Enter the password you currently sign in with.</p>
+          <p className="help-text">{t("changePassword.currentPasswordHelp")}</p>
         </div>
         <div className="field">
           <label className="setting-label" htmlFor="new-password">
-            New password
+            {t("changePassword.newPassword")}
           </label>
           <input
             id="new-password"
@@ -74,11 +74,11 @@ export function ChangePasswordCard() {
             onChange={(event) => setNewPassword(event.target.value)}
             autoComplete="new-password"
           />
-          <p className="help-text">At least 12 characters.</p>
+          <p className="help-text">{t("changePassword.newPasswordHelp")}</p>
         </div>
         <div className="field">
           <label className="setting-label" htmlFor="confirm-new-password">
-            Confirm new password
+            {t("changePassword.confirmPassword")}
           </label>
           <input
             id="confirm-new-password"
@@ -88,7 +88,7 @@ export function ChangePasswordCard() {
             onChange={(event) => setConfirmNewPassword(event.target.value)}
             autoComplete="new-password"
           />
-          <p className="help-text">Type the new password again to confirm it.</p>
+          <p className="help-text">{t("changePassword.confirmPasswordHelp")}</p>
         </div>
         {passwordError && (
           <p className="field-error" role="alert">
@@ -102,7 +102,7 @@ export function ChangePasswordCard() {
         )}
         <div className="button-row">
           <button type="submit" className="btn btn-primary" disabled={savingPassword}>
-            {savingPassword ? "Updating…" : "Change password"}
+            {savingPassword ? t("changePassword.updating") : t("changePassword.button")}
           </button>
         </div>
       </form>

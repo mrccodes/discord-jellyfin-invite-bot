@@ -1,0 +1,16 @@
+{
+  "meta": {
+    "dir": "rtl",
+    "englishName": "Arabic",
+    "nativeName": "العربية"
+  },
+  "namespaces": {
+    "common": {
+      "document": {
+        "title": "usherr — الإعداد وواجهة الويب"
+      },
+      "greeting": "مرحبا",
+      "interpolated": "مرحبا {{name}}"
+    }
+  }
+}

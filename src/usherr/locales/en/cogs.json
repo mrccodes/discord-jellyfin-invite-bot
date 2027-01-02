@@ -1,0 +1,14 @@
+{
+  "admin": {
+    "dm_failed": "Couldn't DM the member — ask them to enable DMs and re-run `/{{command}}`.",
+    "unexpected": "Something went wrong with `/{{command}}` — an admin has been notified."
+  },
+  "invites": {
+    "create_failed": "Something went wrong while creating the invite — an admin has been notified.",
+    "link_failed": "Something went wrong while linking the member — an admin has been notified.",
+    "permission_required": "You need the Manage Server permission to invite another member."
+  },
+  "notification": {
+    "command_failed": "⚠️ `/{{command}}` failed: {{error}}"
+  }
+}

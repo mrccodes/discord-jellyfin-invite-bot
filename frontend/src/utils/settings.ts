@@ -1,4 +1,5 @@
 import type { SettingEntry, SettingsResponse } from "../api/types";
+import i18n, { translateRaw } from "../i18n";
 
 export const SECRET_KEYS = new Set([
   "discord.token",
@@ -135,6 +136,15 @@ export function coerceFieldValue(entry: SettingEntry, raw: unknown): unknown {
   return raw === null || raw === undefined ? "" : String(raw);
 }
 
+export function settingLabel(entry: SettingEntry): string {
+  return translateRaw(`settings:fields.${entry.key}.label`, { defaultValue: entry.label });
+}
+
+export function settingHelp(entry: SettingEntry): string {
+  if (!entry.help) return "";
+  return translateRaw(`settings:fields.${entry.key}.help`, { defaultValue: entry.help });
+}
+
 export function validateSettingValue(entry: SettingEntry, raw: unknown, isSecret: boolean): string | null {
   const empty =
     raw === "" ||
@@ -143,7 +153,7 @@ export function validateSettingValue(entry: SettingEntry, raw: unknown, isSecret
     (Array.isArray(raw) && raw.length === 0);
   if (entry.required && empty) {
     if (isSecret && entry.configured) return null;
-    return `${entry.label} is required.`;
+    return i18n.t("settings:validation.required", { label: settingLabel(entry) });
   }
   if (isListEntry(entry) && typeof raw === "string" && raw.trim()) {
     const numeric = entry.type === "int_list" || entry.key.endsWith("_ids");
@@ -152,7 +162,7 @@ export function validateSettingValue(entry: SettingEntry, raw: unknown, isSecret
       .map((part) => part.trim())
       .filter(Boolean);
     if (numeric && parts.some((part) => !/^-?\d+$/.test(part))) {
-      return `${entry.label} must be a comma-separated list of numeric IDs.`;
+      return i18n.t("settings:validation.numericIdList", { label: settingLabel(entry) });
     }
   }
   if (
@@ -164,15 +174,15 @@ export function validateSettingValue(entry: SettingEntry, raw: unknown, isSecret
     try {
       const parsed = new URL(raw.trim());
       if (!["http:", "https:"].includes(parsed.protocol)) {
-        return `${entry.label} must be an http(s) URL.`;
+        return i18n.t("settings:validation.httpUrl", { label: settingLabel(entry) });
       }
     } catch {
-      return `${entry.label} must be an http(s) URL.`;
+      return i18n.t("settings:validation.httpUrl", { label: settingLabel(entry) });
     }
   }
   if (isNumberEntry(entry) && !isSecret) {
     if (raw !== "" && raw !== null && raw !== undefined && !/^-?\d+$/.test(String(raw).trim())) {
-      return `${entry.label} must be an integer.`;
+      return i18n.t("settings:validation.integer", { label: settingLabel(entry) });
     }
   }
   return null;

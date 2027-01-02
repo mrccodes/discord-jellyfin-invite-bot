@@ -138,7 +138,7 @@ textarea {
 
 .skip-link {
   position: absolute;
-  left: 12px;
+  inset-inline-start: 12px;
   top: -80px;
   z-index: 200;
   padding: 9px 14px;
@@ -174,7 +174,7 @@ textarea {
   gap: 18px;
   padding: 20px 14px;
   background: var(--surface);
-  border-right: 1px solid var(--border);
+  border-inline-end: 1px solid var(--border);
   overflow-y: auto;
   z-index: 30;
 }
@@ -261,6 +261,10 @@ textarea {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
+html[dir="rtl"] .nav-link-active {
+  box-shadow: inset -3px 0 0 var(--accent);
+}
+
 .nav-icon {
   width: 18px;
   height: 18px;
@@ -285,7 +289,7 @@ textarea {
   justify-content: space-between;
   background: transparent;
   border: none;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   font-family: inherit;
 }
@@ -297,8 +301,8 @@ textarea {
 .nav-caret {
   width: 7px;
   height: 7px;
-  margin-right: 4px;
-  border-right: 1.5px solid currentColor;
+  margin-inline-end: 4px;
+  border-inline-end: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   transform: rotate(-45deg);
   transition: transform 0.12s ease;
@@ -313,9 +317,10 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 2px 0 6px 12px;
-  padding-left: 12px;
-  border-left: 1px solid var(--border);
+  margin-block: 2px 6px;
+  margin-inline: 0 12px;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--border);
 }
 
 .nav-group-heading {
@@ -419,7 +424,9 @@ textarea {
   font-size: 0.75rem;
   font-weight: 650;
   line-height: 1.45;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .badge-success {
@@ -829,7 +836,7 @@ input[type="checkbox"] {
   content: "";
   position: absolute;
   top: 3px;
-  left: 3px;
+  inset-inline-start: 3px;
   width: 16px;
   height: 16px;
   border-radius: 50%;
@@ -844,6 +851,10 @@ input[type="checkbox"] {
 
 .switch-row input:checked + .switch-track::after {
   transform: translateX(16px);
+}
+
+html[dir="rtl"] .switch-row input:checked + .switch-track::after {
+  transform: translateX(-16px);
 }
 
 .switch-row input:focus-visible + .switch-track {
@@ -867,7 +878,9 @@ input[type="checkbox"] {
   text-decoration: none;
   cursor: pointer;
   transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .btn:disabled {
@@ -1000,7 +1013,7 @@ input[type="checkbox"] {
 
 .toast-stack {
   position: fixed;
-  right: 18px;
+  inset-inline-end: 18px;
   bottom: 18px;
   z-index: 200;
   display: flex;
@@ -1016,28 +1029,29 @@ input[type="checkbox"] {
   padding: 11px 12px;
   border-radius: 10px;
   border: 1px solid var(--border);
-  border-left: 4px solid var(--accent);
+  border-inline-start: 4px solid var(--accent);
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow-lg);
   font-size: 0.88rem;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .toast-success {
-  border-left-color: var(--success);
+  border-inline-start-color: var(--success);
 }
 
 .toast-error {
-  border-left-color: var(--danger);
+  border-inline-start-color: var(--danger);
 }
 
 .toast-warning {
-  border-left-color: var(--warning);
+  border-inline-start-color: var(--warning);
 }
 
 .toast-close {
-  margin-left: auto;
+  margin-inline-start: auto;
   background: transparent;
   border: none;
   color: var(--text-muted);
@@ -1386,7 +1400,7 @@ input[type="checkbox"] {
 
 .checklist {
   margin: 8px 0 0;
-  padding-left: 20px;
+  padding-inline-start: 20px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1408,7 +1422,7 @@ input[type="checkbox"] {
 
 .checks-card ul {
   margin: 0;
-  padding-left: 20px;
+  padding-inline-start: 20px;
 }
 
 .legacy-card {
@@ -1615,7 +1629,7 @@ input[type="checkbox"] {
 
 .table th {
   padding: 9px 12px;
-  text-align: left;
+  text-align: start;
   background: var(--surface-2);
   color: var(--text-muted);
   font-weight: 650;
@@ -1655,7 +1669,7 @@ input[type="checkbox"] {
 .users-table .actions-cell {
   width: 1%;
   white-space: nowrap;
-  text-align: right;
+  text-align: end;
 }
 
 .users-table .user-edit-row td {
@@ -1684,7 +1698,7 @@ input[type="checkbox"] {
 
 .actions-menu {
   position: absolute;
-  right: 0;
+  inset-inline-end: 0;
   top: calc(100% + 4px);
   z-index: 40;
   min-width: 150px;
@@ -1696,7 +1710,7 @@ input[type="checkbox"] {
   border-radius: 10px;
   background: var(--surface);
   box-shadow: var(--shadow-lg);
-  text-align: left;
+  text-align: start;
 }
 
 .actions-menu-item {
@@ -1707,7 +1721,7 @@ input[type="checkbox"] {
   border-radius: 6px;
   background: transparent;
   color: var(--text);
-  text-align: left;
+  text-align: start;
   font-size: 0.85rem;
   font-weight: 550;
   cursor: pointer;
@@ -1841,15 +1855,15 @@ input[type="checkbox"] {
 }
 
 .toc-level-2 {
-  padding-left: 12px;
+  padding-inline-start: 12px;
 }
 
 .toc-level-3 {
-  padding-left: 24px;
+  padding-inline-start: 24px;
 }
 
 .toc-level-4 {
-  padding-left: 36px;
+  padding-inline-start: 36px;
 }
 
 .markdown-body {
@@ -1888,7 +1902,7 @@ input[type="checkbox"] {
 .markdown-body ul,
 .markdown-body ol {
   margin: 0 0 12px;
-  padding-left: 22px;
+  padding-inline-start: 22px;
 }
 
 .markdown-body li {
@@ -1925,8 +1939,11 @@ input[type="checkbox"] {
 .markdown-body blockquote {
   margin: 12px 0;
   padding: 8px 14px;
-  border-left: 3px solid var(--accent);
-  border-radius: 0 8px 8px 0;
+  border-inline-start: 3px solid var(--accent);
+  border-start-start-radius: 0;
+  border-start-end-radius: 8px;
+  border-end-end-radius: 8px;
+  border-end-start-radius: 0;
   background: var(--surface-2);
 }
 
@@ -1948,7 +1965,7 @@ input[type="checkbox"] {
 .markdown-body td {
   padding: 6px 10px;
   border: 1px solid var(--border);
-  text-align: left;
+  text-align: start;
   vertical-align: top;
 }
 
@@ -1968,7 +1985,7 @@ input[type="checkbox"] {
 }
 
 .markdown-body input[type="checkbox"] {
-  margin-right: 6px;
+  margin-inline-end: 6px;
 }
 
 .ai-disclaimer {
@@ -2019,12 +2036,31 @@ input[type="checkbox"] {
 }
 
 .auth-gate {
+  position: relative;
   min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
   background: var(--bg);
+}
+
+.auth-locale {
+  position: absolute;
+  top: 16px;
+  inset-inline-end: 16px;
+}
+
+.language-selector {
+  display: inline-flex;
+  align-items: center;
+}
+
+.language-select {
+  width: auto;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 0.85rem;
 }
 
 .auth-card {
@@ -2075,7 +2111,7 @@ input[type="checkbox"] {
 @media (max-width: 900px) {
   .sidebar {
     position: fixed;
-    left: 0;
+    inset-inline-start: 0;
     top: 0;
     transform: translateX(-105%);
     transition: transform 0.18s ease;
@@ -2085,6 +2121,14 @@ input[type="checkbox"] {
   }
 
   .sidebar-open {
+    transform: translateX(0);
+  }
+
+  html[dir="rtl"] .sidebar {
+    transform: translateX(105%);
+  }
+
+  html[dir="rtl"] .sidebar-open {
     transform: translateX(0);
   }
 

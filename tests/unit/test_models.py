@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.unit.test_onboarding import SYNTH_A, install_synthetic_locale
 from usherr.models import (
     DmFailed,
     DurationError,
@@ -51,6 +52,45 @@ def test_operation_result_empty_summary() -> None:
     result = OperationResult(ok=True, summary="")
     assert result.format_report() == ""
     assert result.failed_steps == ()
+
+
+def test_operation_result_report_localized(monkeypatch) -> None:
+    install_synthetic_locale(
+        monkeypatch,
+        SYNTH_A,
+        {
+            "bot": {
+                "report": {
+                    "status": {"failed": "S-FAIL", "ok": "S-OK", "skipped": "S-SKIP"},
+                    "step": "S-STEP {{name}}={{status}}",
+                    "step_detail": "S-DETAIL {{name}}={{status}}/{{detail}}",
+                }
+            }
+        },
+    )
+    result = OperationResult(
+        ok=False,
+        summary="Summary",
+        steps=(
+            StepResult("blocklist", True),
+            StepResult("jellyfin", False, "timeout"),
+            StepResult("seerr", True, "already gone", skipped=True),
+        ),
+    )
+    report = result.format_report(locale=SYNTH_A)
+    assert report.splitlines() == [
+        "Summary",
+        "S-STEP blocklist=S-OK",
+        "S-DETAIL jellyfin=S-FAIL/timeout",
+        "S-DETAIL seerr=S-SKIP/already gone",
+    ]
+    # Unsupported locale falls back to the English catalog.
+    assert result.format_report(locale="fr-FR").splitlines() == [
+        "Summary",
+        "- blocklist: ok",
+        "- jellyfin: failed (timeout)",
+        "- seerr: skipped (already gone)",
+    ]
 
 
 def test_relay_models() -> None:

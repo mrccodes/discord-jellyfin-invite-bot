@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "react-router-dom";
 
 import { api } from "../api/client";
@@ -11,10 +12,17 @@ import type {
 import { JobActionButton } from "../components/JobActionButton";
 import { useToast } from "../components/ToastProvider";
 import { useJob } from "../hooks/useJob";
+import i18n, { translateRaw } from "../i18n";
 import { errorToMessage } from "../utils/format";
 import { generateKeyCandidate, parseCommaList, ENV_TO_KEY } from "../utils/settings";
 
 type FieldType = "text" | "password" | "number" | "select" | "toggle" | "list";
+
+interface FieldOptionDef {
+  key: string;
+  value: string;
+  label: string;
+}
 
 interface FieldDef {
   key: string;
@@ -23,17 +31,15 @@ interface FieldDef {
   help: string;
   placeholder?: string;
   required?: boolean;
-  options?: Array<{ label: string; value: string }>;
+  options?: FieldOptionDef[];
   defaultValue?: unknown;
   envName?: string;
 }
 
 interface StepDef {
   id: number;
-  title: string;
-  subtitle: string;
   fields: FieldDef[];
-  testJobs?: Array<{ kind: string; label: string }>;
+  testJobs?: Array<{ kind: string }>;
 }
 
 const KEY_ENV = ENV_TO_KEY;
@@ -41,15 +47,10 @@ const KEY_ENV = ENV_TO_KEY;
 const STEPS: StepDef[] = [
   {
     id: 1,
-    title: "Welcome & Security",
-    subtitle:
-      "usherr keeps your media stack in sync. Start by reviewing encryption and data storage.",
     fields: [],
   },
   {
     id: 2,
-    title: "Discord",
-    subtitle: "Connect the bot to your Discord server and choose where admin notices go.",
     fields: [
       {
         key: "discord.token",
@@ -88,9 +89,6 @@ const STEPS: StepDef[] = [
   },
   {
     id: 3,
-    title: "Roles & Channel Access",
-    subtitle:
-      "Onboard new members with an onboarding role, then swap them to a member role after mapping.",
     fields: [
       {
         key: "discord.onboarding_role_id",
@@ -112,9 +110,6 @@ const STEPS: StepDef[] = [
   },
   {
     id: 4,
-    title: "Wizarr connection",
-    subtitle:
-      "Confirm Wizarr is reachable and authorized before discovering servers and libraries.",
     fields: [
       {
         key: "wizarr.url",
@@ -143,13 +138,10 @@ const STEPS: StepDef[] = [
         help: "Wizarr → Settings → API Keys → Create API key.",
       },
     ],
-    testJobs: [{ kind: "test_wizarr", label: "Test Wizarr connection" }],
+    testJobs: [{ kind: "test_wizarr" }],
   },
   {
     id: 5,
-    title: "Wizarr servers & libraries",
-    subtitle:
-      "Choose which media servers and libraries Wizarr invitations grant access to.",
     fields: [
       {
         key: "wizarr.server_ids",
@@ -175,10 +167,10 @@ const STEPS: StepDef[] = [
         envName: "WIZARR_EXPIRES_DAYS",
         defaultValue: "1",
         options: [
-          { label: "1 day", value: "1" },
-          { label: "7 days", value: "7" },
-          { label: "30 days", value: "30" },
-          { label: "No expiry (null)", value: "null" },
+          { key: "oneDay", label: "1 day", value: "1" },
+          { key: "sevenDays", label: "7 days", value: "7" },
+          { key: "thirtyDays", label: "30 days", value: "30" },
+          { key: "noExpiry", label: "No expiry (null)", value: "null" },
         ],
         help: "How long the invite link remains valid. Invitation links are always single-use.",
       },
@@ -211,8 +203,6 @@ const STEPS: StepDef[] = [
   },
   {
     id: 6,
-    title: "Jellyfin",
-    subtitle: "Jellyfin is the media server where accounts are created and access is managed.",
     fields: [
       {
         key: "jellyfin.url",
@@ -232,12 +222,10 @@ const STEPS: StepDef[] = [
         help: "Jellyfin Dashboard → API Keys → create a key for usherr.",
       },
     ],
-    testJobs: [{ kind: "test_jellyfin", label: "Test Jellyfin connection" }],
+    testJobs: [{ kind: "test_jellyfin" }],
   },
   {
     id: 7,
-    title: "Seerr & Questorr",
-    subtitle: "Seerr handles requests; Questorr links Discord members to their Seerr accounts.",
     fields: [
       {
         key: "seerr.url",
@@ -282,15 +270,10 @@ const STEPS: StepDef[] = [
         help: "Questorr dashboard admin password.",
       },
     ],
-    testJobs: [
-      { kind: "test_seerr", label: "Test Seerr connection" },
-      { kind: "test_questorr", label: "Test Questorr connection" },
-    ],
+    testJobs: [{ kind: "test_seerr" }, { kind: "test_questorr" }],
   },
   {
     id: 8,
-    title: "Onboarding Rules & Finish",
-    subtitle: "Choose how invites and lifecycle limits behave, then start your bot.",
     fields: [
       {
         key: "onboarding.auto_invite",
@@ -335,8 +318,8 @@ const STEPS: StepDef[] = [
         type: "select",
         defaultValue: "disable",
         options: [
-          { label: "Disable Jellyfin access (reversible)", value: "disable" },
-          { label: "Delete media accounts", value: "delete" },
+          { key: "disable", label: "Disable Jellyfin access (reversible)", value: "disable" },
+          { key: "delete", label: "Delete media accounts", value: "delete" },
         ],
         help: "What happens when a guest pass expires.",
       },
@@ -357,6 +340,44 @@ const SECRET_FIELD_KEYS = new Set(
     stepDef.fields.filter((field) => field.type === "password").map((field) => field.key),
   ),
 );
+const FIELD_BY_KEY = new Map(
+  STEPS.flatMap((stepDef) => stepDef.fields.map((field) => [field.key, field] as const)),
+);
+
+function fieldLabel(field: FieldDef): string {
+  return translateRaw(`setup:fields.${field.key}.label`, { defaultValue: field.label });
+}
+
+function fieldLabelByKey(key: string): string {
+  const field = FIELD_BY_KEY.get(key);
+  return field ? fieldLabel(field) : key;
+}
+
+function fieldHelp(field: FieldDef, params: Record<string, unknown> = {}): string {
+  return translateRaw(`setup:fields.${field.key}.help`, {
+    defaultValue: field.help,
+    ...params,
+  });
+}
+
+function fieldPlaceholder(field: FieldDef, params: Record<string, unknown> = {}): string {
+  if (!field.placeholder) return "";
+  return translateRaw(`setup:fields.${field.key}.placeholder`, {
+    defaultValue: field.placeholder,
+    ...params,
+  });
+}
+
+function fieldOptionLabel(
+  field: FieldDef,
+  option: FieldOptionDef,
+  params: Record<string, unknown> = {},
+): string {
+  return translateRaw(`setup:fields.${field.key}.options.${option.key}`, {
+    defaultValue: option.label,
+    ...params,
+  });
+}
 
 function normalizeStep(raw: unknown): number {
   const value = Number(raw);
@@ -406,14 +427,15 @@ function validateFields(
     const configuredSecret = secret && configuredSecrets.has(field.key);
     const text = typeof value === "string" ? value.trim() : value;
     const empty = isEmptyValue(text);
+    const label = fieldLabel(field);
     if (field.required && empty && !configuredSecret && !imported) {
-      errors[field.key] = `${field.label} is required.`;
+      errors[field.key] = i18n.t("setup:validation.required", { label });
       continue;
     }
     if (field.type === "list" && typeof text === "string" && text) {
       const parts = parseCommaList(text, true);
       if (parts.some((item) => typeof item !== "number")) {
-        errors[field.key] = `${field.label} must be a comma-separated list of numeric IDs.`;
+        errors[field.key] = i18n.t("setup:validation.numericIdList", { label });
       }
     }
     if (
@@ -423,7 +445,7 @@ function validateFields(
       text !== undefined &&
       !/^-?\d+$/.test(String(text))
     ) {
-      errors[field.key] = `${field.label} must be a whole number.`;
+      errors[field.key] = i18n.t("setup:validation.wholeNumber", { label });
     }
     if (
       typeof text === "string" &&
@@ -433,10 +455,10 @@ function validateFields(
       try {
         const parsed = new URL(text);
         if (!["http:", "https:"].includes(parsed.protocol)) {
-          errors[field.key] = `${field.label} must be an http(s) URL.`;
+          errors[field.key] = i18n.t("setup:validation.httpUrl", { label });
         }
       } catch {
-        errors[field.key] = `${field.label} must be a valid http(s) URL.`;
+        errors[field.key] = i18n.t("setup:validation.validHttpUrl", { label });
       }
     }
   }
@@ -501,6 +523,7 @@ function extractIds(raw: unknown): string[] {
 }
 
 export default function SetupPage() {
+  const { t } = useTranslation("setup");
   const { pushToast } = useToast();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -649,6 +672,39 @@ export default function SetupPage() {
   );
   const legacyCompat = Boolean(seeding.legacy_hide_compat);
   const currentStep = STEPS.find((item) => item.id === step) || STEPS[0];
+  const stepTitles: Record<number, string> = {
+    1: t("steps.1.title"),
+    2: t("steps.2.title"),
+    3: t("steps.3.title"),
+    4: t("steps.4.title"),
+    5: t("steps.5.title"),
+    6: t("steps.6.title"),
+    7: t("steps.7.title"),
+    8: t("steps.8.title"),
+  };
+  const stepSubtitles: Record<number, string> = {
+    1: t("steps.1.subtitle"),
+    2: t("steps.2.subtitle"),
+    3: t("steps.3.subtitle"),
+    4: t("steps.4.subtitle"),
+    5: t("steps.5.subtitle"),
+    6: t("steps.6.subtitle"),
+    7: t("steps.7.subtitle"),
+    8: t("steps.8.subtitle"),
+  };
+  const testJobLabels: Record<string, string> = {
+    test_wizarr: t("testJobs.wizarr"),
+    test_jellyfin: t("testJobs.jellyfin"),
+    test_seerr: t("testJobs.seerr"),
+    test_questorr: t("testJobs.questorr"),
+  };
+  const fieldParams = {
+    command: "/invite",
+    action: t("discovery.scanAction"),
+    event: "member.role_lost",
+    suspend: "/suspend",
+    guestpass: "/guestpass",
+  };
 
   const setField = (key: string, value: unknown) => {
     if (key === "wizarr.url" || key === "wizarr.api_key") {
@@ -685,7 +741,7 @@ export default function SetupPage() {
 
   const goNext = () => {
     if (!validateStep(step)) {
-      pushToast("Please fix the highlighted fields before continuing.", "error");
+      pushToast(t("toast.fixFieldsBeforeContinuing"), "error");
       return;
     }
     setCompletedSteps((current) => (current.includes(step) ? current : [...current, step]));
@@ -720,7 +776,7 @@ export default function SetupPage() {
 
   const finishSetup = async () => {
     if (!validateStep(STEP_COUNT)) {
-      pushToast("Please fix the highlighted fields before finishing.", "error");
+      pushToast(t("toast.fixFieldsBeforeFinishing"), "error");
       return;
     }
     setFinishing(true);
@@ -735,7 +791,7 @@ export default function SetupPage() {
       setCompletedSteps((current) =>
         current.includes(STEP_COUNT) ? current : [...current, STEP_COUNT],
       );
-      pushToast("Setup complete — starting the Discord bot.", "success");
+      pushToast(t("toast.setupComplete"), "success");
     } catch (caught) {
       const message = errorToMessage(caught);
       setFinishError(message);
@@ -750,7 +806,7 @@ export default function SetupPage() {
       await api.bulkUpdateSettings({ "legacy.hide_channels_after_onboarding": [] });
       setLegacyCleared(true);
       setSeeding((current) => ({ ...current, legacy_hide_compat: false }));
-      pushToast("Switched to role-based channel access.", "success");
+      pushToast(t("toast.switchedToRoleBased"), "success");
     } catch (caught) {
       pushToast(errorToMessage(caught), "error");
     }
@@ -763,7 +819,7 @@ export default function SetupPage() {
     if (selectedLibraryIds.length > 0) {
       setField("wizarr.library_ids", selectedLibraryIds.join(", "));
     }
-    pushToast("Discovery selection applied to the form.", "success");
+    pushToast(t("toast.discoverySelectionApplied"), "success");
   };
 
   const clearDiscovery = () => {
@@ -778,7 +834,7 @@ export default function SetupPage() {
       const job: JobRecord = await discoverJob.runJob("discover_wizarr_servers", null);
       const result = (job.result || {}) as Record<string, unknown>;
       if (job.status === "failed" || result.ok === false) {
-        const message = String(job.error || result.error || "Discovery failed");
+        const message = String(job.error || result.error || t("discovery.failed"));
         setDiscoverError(message);
         clearDiscovery();
         pushToast(message, "error");
@@ -795,10 +851,10 @@ export default function SetupPage() {
       setSelectedServerIds(extractIds(serversRaw));
       setSelectedLibraryIds(extractIds(librariesRaw));
       setDiscoverError(null);
-      pushToast("Discovery finished.", "success");
+      pushToast(t("toast.discoveryFinished"), "success");
     } catch (caught) {
-      const message = errorToMessage(caught);
-      setDiscoverError(message || "Discovery failed");
+      const message = errorToMessage(caught) || t("discovery.failed");
+      setDiscoverError(message);
       clearDiscovery();
       pushToast(message, "error");
     }
@@ -809,7 +865,7 @@ export default function SetupPage() {
       <div className="page">
         <div className="card">
           <div className="spinner" aria-hidden="true" />
-          <p>Loading setup wizard…</p>
+          <p>{t("loading.setup")}</p>
         </div>
       </div>
     );
@@ -821,7 +877,7 @@ export default function SetupPage() {
         <div className="banner banner-error" role="alert">
           <span>{loadError}</span>
           <button type="button" className="btn btn-secondary" onClick={() => void loadState()}>
-            Retry
+            {t("actions.retry")}
           </button>
         </div>
       </div>
@@ -837,23 +893,27 @@ export default function SetupPage() {
 
   const saveLabel =
     saveStatus === "saving"
-      ? "Saving…"
+      ? t("save.saving")
       : saveStatus === "saved"
-        ? "Saved"
+        ? t("save.saved")
         : saveStatus === "dirty"
-          ? "Unsaved changes"
+          ? t("save.dirty")
           : saveStatus === "error"
-            ? "Save failed — will retry on next change"
-            : "All changes saved";
+            ? t("save.error")
+            : t("save.idle");
 
   return (
     <div className="page setup-page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Setup wizard</p>
-          <h1>Set up usherr</h1>
+          <p className="eyebrow">{t("header.eyebrow")}</p>
+          <h1>{t("header.title")}</h1>
           <p className="muted">
-            Step {step} of {STEP_COUNT} — {currentStep.title}. Progress autosaves; reload safely at any time.
+            {t("header.stepProgress", {
+              step,
+              total: STEP_COUNT,
+              title: stepTitles[step] ?? "",
+            })}
           </p>
         </div>
         <span
@@ -872,7 +932,7 @@ export default function SetupPage() {
             style={{ width: `${Math.round((step / STEP_COUNT) * 100)}%` }}
           />
         </div>
-        <div className="step-pills" role="navigation" aria-label="Setup steps">
+        <div className="step-pills" role="navigation" aria-label={t("nav.stepsAria")}>
           {STEPS.map((item) => {
             const done = completedSteps.includes(item.id) && item.id !== step;
             return (
@@ -884,7 +944,7 @@ export default function SetupPage() {
                 aria-current={item.id === step ? "step" : undefined}
               >
                 <span className="step-number">{done ? "✓" : item.id}</span>
-                <span className="step-name">{item.title}</span>
+                <span className="step-name">{stepTitles[item.id]}</span>
               </button>
             );
           })}
@@ -893,37 +953,66 @@ export default function SetupPage() {
 
       {finished ? (
         <div className="card success-card" role="status">
-          <h2>Setup complete 🎉</h2>
-          <p>
-            Your configuration is saved and the Discord bot is starting. You can tweak everything
-            later from the sidebar.
-          </p>
+          <h2>{t("finish.title")}</h2>
+          <p>{t("finish.description")}</p>
           <div className="button-row">
             <Link className="btn btn-primary" to="/">
-              Go to Dashboard
+              {t("finish.goToDashboard")}
             </Link>
             <Link className="btn btn-secondary" to="/webhooks">
-              Configure Webhooks
+              {t("finish.configureWebhooks")}
             </Link>
           </div>
         </div>
       ) : (
         <section className="card wizard-card" aria-labelledby="wizard-step-title">
-          <h2 id="wizard-step-title">{currentStep.title}</h2>
-          <p className="muted">{currentStep.subtitle}</p>
+          <h2 id="wizard-step-title">{stepTitles[step]}</h2>
+          <p className="muted">{stepSubtitles[step]}</p>
 
           {checks !== null && checks !== undefined && (
             <div className="checks-card">
-              <h3>Checks</h3>
+              <h3>{t("checksCard.title")}</h3>
               {Array.isArray(checks) ? (
                 <ul>
-                  {(checks as Array<Record<string, unknown>>).map((check, index) => (
-                    <li key={index}>
-                      {String(check.label || check.name || "Check")}:{" "}
-                      {String(check.status || check.ok || "")}
-                      {check.detail ? ` — ${String(check.detail)}` : ""}
-                    </li>
-                  ))}
+                  {(checks as Array<Record<string, unknown>>).map((check, index) => {
+                    const checkName = typeof check.name === "string" ? check.name : "";
+                    const rawLabel =
+                      typeof check.label === "string" && check.label
+                        ? check.label
+                        : checkName || t("checksCard.fallbackLabel");
+                    const label =
+                      checkName === "configuration" || checkName === "encryption"
+                        ? translateRaw(`setup:checks.${checkName}.label`, {
+                            defaultValue: rawLabel,
+                          })
+                        : rawLabel;
+                    const rawStatus = String(check.status || check.ok || "");
+                    const status =
+                      rawStatus === "ok"
+                        ? t("status.ok")
+                        : rawStatus === "error"
+                          ? t("status.error")
+                          : rawStatus === "warning"
+                            ? t("status.warning")
+                            : rawStatus;
+                    let detail = check.detail ? String(check.detail) : "";
+                    if (
+                      detail &&
+                      (check.ok === true || check.status === "ok") &&
+                      (checkName === "configuration" || checkName === "encryption")
+                    ) {
+                      detail = translateRaw(`setup:checks.${checkName}.detail`, {
+                        defaultValue: detail,
+                      });
+                    }
+                    return (
+                      <li key={index}>
+                        {detail
+                          ? t("checksCard.itemWithDetail", { label, status, detail })
+                          : t("checksCard.item", { label, status })}
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : typeof checks === "object" ? (
                 <pre className="code-block">{JSON.stringify(checks, null, 2)}</pre>
@@ -937,25 +1026,35 @@ export default function SetupPage() {
             <div className="wizard-step-content">
               <div className="grid grid-two">
                 <div className="info-card">
-                  <h3>Encryption status</h3>
+                  <h3>{t("encryption.heading")}</h3>
                   {encryption.enabled ? (
                     <p>
-                      <span className="badge badge-success">Encryption enabled</span> Secrets are
-                      encrypted with your AES-256-GCM key.
+                      <span className="badge badge-success">{t("encryption.enabledBadge")}</span>{" "}
+                      {t("encryption.enabledDetail")}
                     </p>
                   ) : (
                     <div className="banner banner-warn">
                       <div>
-                        <strong>Encryption is off.</strong> Secrets are stored in plaintext unless
-                        you provide a 32-character key via{" "}
-                        <code>USHERR_ENCRYPTION_KEY</code> in <code>.env</code>.
+                        <strong>{t("encryption.offTitle")}</strong>{" "}
+                        {t("encryption.offDetail", {
+                          variable: "USHERR_ENCRYPTION_KEY",
+                          file: ".env",
+                        })}
                       </div>
                     </div>
                   )}
                   <p className="muted">
-                    Key configured: <strong>{encryption.key_configured ? "Yes" : "No"}</strong> ·
-                    Plaintext secrets: <strong>{Number(encryption.plaintext_secrets ?? 0)}</strong>{" "}
-                    · Encrypted secrets: <strong>{Number(encryption.encrypted_secrets ?? 0)}</strong>
+                    {t("encryption.keyConfigured", {
+                      value: encryption.key_configured ? t("values.yes") : t("values.no"),
+                    })}
+                    {" · "}
+                    {t("encryption.plaintextSecrets", {
+                      value: String(Number(encryption.plaintext_secrets ?? 0)),
+                    })}
+                    {" · "}
+                    {t("encryption.encryptedSecrets", {
+                      value: String(Number(encryption.encrypted_secrets ?? 0)),
+                    })}
                   </p>
                   <div className="button-row">
                     <button
@@ -963,11 +1062,11 @@ export default function SetupPage() {
                       className="btn btn-secondary"
                       onClick={() => setKeyCandidate(generateKeyCandidate())}
                     >
-                      Generate a 32-character key
+                      {t("encryption.generateKey")}
                     </button>
                     <JobActionButton
                       kind="apply_encryption"
-                      label="Apply encryption to stored secrets"
+                      label={t("encryption.apply")}
                       disabled={
                         !encryption.enabled || Number(encryption.plaintext_secrets ?? 0) === 0
                       }
@@ -977,9 +1076,10 @@ export default function SetupPage() {
                   {keyCandidate && (
                     <div className="key-candidate">
                       <p className="help-text">
-                        Paste this into your <code>.env</code> as{" "}
-                        <code>USHERR_ENCRYPTION_KEY=…</code>, then restart the container. It is
-                        never stored automatically and no default key is ever used.
+                        {t("encryption.keyHelp", {
+                          file: ".env",
+                          variable: "USHERR_ENCRYPTION_KEY=…",
+                        })}
                       </p>
                       <code data-testid="key-candidate">{keyCandidate}</code>
                       <button
@@ -988,21 +1088,20 @@ export default function SetupPage() {
                         onClick={() => {
                           if (navigator.clipboard) {
                             void navigator.clipboard.writeText(keyCandidate);
-                            pushToast("Key candidate copied to clipboard.", "success");
+                            pushToast(t("toast.keyCandidateCopied"), "success");
                           }
                         }}
                       >
-                        Copy
+                        {t("actions.copy")}
                       </button>
                     </div>
                   )}
                 </div>
 
                 <div className="info-card">
-                  <h3>Data & imports</h3>
+                  <h3>{t("data.title")}</h3>
                   <p className="muted">
-                    Data directory is set by <code>DATA_DIR</code> (default <code>/data</code>).
-                    The Web UI listens on port{" "}
+                    {t("data.directoryPrefix", { dataDir: "DATA_DIR", defaultDir: "/data" })}{" "}
                     <strong>
                       <a
                         href="https://en.wikipedia.org/wiki/8701"
@@ -1012,23 +1111,19 @@ export default function SetupPage() {
                         8701
                       </a>
                     </strong>{" "}
-                    by default (<code>WEB_UI_PORT</code>).
+                    {t("data.directorySuffix", { envVar: "WEB_UI_PORT" })}
                   </p>
-                  <h4>Environment import</h4>
+                  <h4>{t("data.envImportTitle")}</h4>
                   {envSeeded.length > 0 ? (
-                    <p>
-                      Seeded from environment:{" "}
-                      <span className="mono">{envSeeded.join(", ")}</span>
-                    </p>
+                    <p>{t("data.seededFromEnv", { variables: envSeeded.join(", ") })}</p>
                   ) : (
-                    <p className="muted">No legacy environment variables were seeded into new settings.</p>
+                    <p className="muted">{t("data.noEnvSeeded")}</p>
                   )}
                   {legacyCompat && (
                     <div className="banner banner-warn">
                       <div>
-                        <strong>Legacy channel hiding detected.</strong> Existing installations
-                        using <code>HIDE_INVITE_CHANNEL</code> keep their channel overwrite behavior
-                        until you switch to role-based access.
+                        <strong>{t("data.legacyDetectedTitle")}</strong>{" "}
+                        {t("data.legacyDetectedDetail", { variable: "HIDE_INVITE_CHANNEL" })}
                       </div>
                     </div>
                   )}
@@ -1040,54 +1135,53 @@ export default function SetupPage() {
           {step === 2 && (
             <div className="wizard-step-content">
               <div className="info-card">
-                <h3>Set up your Discord application</h3>
+                <h3>{t("discord.title")}</h3>
                 <ol className="checklist">
+                  <li>{t("discord.steps.createApplication", { app: "usherr" })}</li>
                   <li>
-                    Open the Discord Developer Portal → <strong>New Application</strong> named{" "}
-                    <code>usherr</code>.
+                    {t("discord.steps.copyToken", {
+                      app: "usherr",
+                      field: fieldLabelByKey("discord.token"),
+                    })}
                   </li>
                   <li>
-                    Open the <strong>Bot</strong> tab → set the username to{" "}
-                    <code>usherr</code> → <strong>Reset Token</strong> / <strong>Copy</strong> →
-                    paste it into <strong>Discord Bot Token</strong> below.
+                    {t("discord.steps.inviteBot", {
+                      botScope: "bot",
+                      commandsScope: "applications.commands",
+                      manageRoles: "Manage Roles",
+                      kickMembers: "Kick Members",
+                      viewChannels: "View Channels",
+                      sendMessages: "Send Messages",
+                      manageChannels: "Manage Channels",
+                    })}
                   </li>
-                  <li>
-                    Open <strong>OAuth2 → URL Generator</strong> → select scopes{" "}
-                    <code>bot</code> + <code>applications.commands</code>; select permissions{" "}
-                    <code>Manage Roles</code>, <code>Kick Members</code>,{" "}
-                    <code>View Channels</code>, <code>Send Messages</code> (plus{" "}
-                    <code>Manage Channels</code> only if using legacy channel hiding) → open the
-                    generated URL → <strong>Add to Server</strong>.
-                  </li>
-                  <li>
-                    Open <strong>Bot → Privileged Gateway Intents</strong> → enable{" "}
-                    <strong>Server Members Intent</strong>.
-                  </li>
-                  <li>
-                    Click <strong>Check guild access &amp; permissions</strong> below.
-                  </li>
+                  <li>{t("discord.steps.enableIntent")}</li>
+                  <li>{t("discord.steps.runCheck")}</li>
                 </ol>
               </div>
               <div className="info-card">
-                <h3>Permissions &amp; intents checklist</h3>
+                <h3>{t("discord.permissionsTitle")}</h3>
                 <ul className="checklist">
-                  <li>Enable <strong>Server Members Intent</strong> in Discord Developer Portal → Bot → Privileged Gateway Intents.</li>
-                  <li>Invite the bot with <code>Manage Roles</code>, <code>Kick Members</code>, <code>View Channels</code> and <code>Send Messages</code>.</li>
-                  <li>Make sure the bot's role sits above the onboarding and member roles.</li>
+                  <li>{t("discord.permissions.membersIntent")}</li>
+                  <li>
+                    {t("discord.permissions.invite", {
+                      manageRoles: "Manage Roles",
+                      kickMembers: "Kick Members",
+                      viewChannels: "View Channels",
+                      sendMessages: "Send Messages",
+                    })}
+                  </li>
+                  <li>{t("discord.permissions.roleHierarchy")}</li>
                 </ul>
               </div>
               <div className="info-card">
-                <h3>Guild access &amp; permissions</h3>
-                <p className="help-text">
-                  Verifies the bot token, guild membership, slash-command scope and required
-                  permissions. Save the Discord fields above first so the check uses the latest
-                  values.
-                </p>
+                <h3>{t("guildCheck.title")}</h3>
+                <p className="help-text">{t("guildCheck.help")}</p>
                 <div className="button-row">
                   <JobActionButton
                     kind="check_discord_guild"
-                    label="Check guild access & permissions"
-                    successMessage="Discord guild access and permissions check passed."
+                    label={t("guildCheck.action")}
+                    successMessage={t("guildCheck.success")}
                     inlineError={false}
                     onComplete={handleDiscordCheckComplete}
                   />
@@ -1095,15 +1189,19 @@ export default function SetupPage() {
                 {discordCheck && discordCheck.ok === false && (
                   <div className="banner banner-error" role="alert">
                     <div>
-                      <strong>Discord check failed:</strong>{" "}
-                      {String(discordCheck.error || discordCheck.detail || "Unknown error")}
+                      <strong>{t("guildCheck.failedTitle")}</strong>{" "}
+                      {String(
+                        discordCheck.error ||
+                          discordCheck.detail ||
+                          t("guildCheck.unknownError"),
+                      )}
                     </div>
                   </div>
                 )}
                 {discordCheck &&
                   Array.isArray(discordCheck.checks) &&
                   (discordCheck.checks as Array<Record<string, unknown>>).length > 0 && (
-                    <ul className="checklist" aria-label="Discord check results">
+                    <ul className="checklist" aria-label={t("guildCheck.resultsAria")}>
                       {(discordCheck.checks as Array<Record<string, unknown>>).map(
                         (check, index) => {
                           const passed = Boolean(check.ok);
@@ -1112,9 +1210,11 @@ export default function SetupPage() {
                               <span
                                 className={`badge ${passed ? "badge-success" : "badge-danger"}`}
                               >
-                                {passed ? "Pass" : "Fail"}
+                                {passed ? t("guildCheck.pass") : t("guildCheck.fail")}
                               </span>{" "}
-                              <strong>{String(check.label || "Check")}</strong>
+                              <strong>
+                                {String(check.label || t("guildCheck.checkFallback"))}
+                              </strong>
                               {check.detail ? <> — {String(check.detail)}</> : null}
                             </li>
                           );
@@ -1132,7 +1232,7 @@ export default function SetupPage() {
                         target="_blank"
                         rel="noreferrer"
                       >
-                        Invite / re-invite bot to your server
+                        {t("guildCheck.inviteLink")}
                       </a>
                     </p>
                   )}
@@ -1143,41 +1243,35 @@ export default function SetupPage() {
           {step === 3 && (
             <div className="wizard-step-content">
               <div className="info-card">
-                <h3>How role swap works</h3>
-                <div className="role-flow" aria-label="Role swap flow">
+                <h3>{t("roleSwap.title")}</h3>
+                <div className="role-flow" aria-label={t("roleSwap.flowAria")}>
                   <div className="role-node">
-                    <strong>1. Join</strong>
-                    <span>Member receives the onboarding role.</span>
+                    <strong>{t("roleSwap.step1.title")}</strong>
+                    <span>{t("roleSwap.step1.detail")}</span>
                   </div>
                   <span className="role-arrow" aria-hidden="true">→</span>
                   <div className="role-node">
-                    <strong>2. Invite channels</strong>
-                    <span>Onboarding role can see invite channels; other roles cannot.</span>
+                    <strong>{t("roleSwap.step2.title")}</strong>
+                    <span>{t("roleSwap.step2.detail")}</span>
                   </div>
                   <span className="role-arrow" aria-hidden="true">→</span>
                   <div className="role-node">
-                    <strong>3. Mapped</strong>
-                    <span>usherr removes onboarding role and adds the member role.</span>
+                    <strong>{t("roleSwap.step3.title")}</strong>
+                    <span>{t("roleSwap.step3.detail")}</span>
                   </div>
                 </div>
-                <p className="help-text">
-                  Give your member role permission to view ordinary channels; channel visibility is
-                  managed entirely by Discord role permissions instead of per-member overwrites.
-                </p>
+                <p className="help-text">{t("roleSwap.help")}</p>
               </div>
               {(legacyCompat || !legacyCleared) && legacyCompat && (
                 <div className="banner banner-warn legacy-card">
-                  <div>
-                    <strong>Legacy compatibility card:</strong> this installation still uses
-                    per-member channel hiding after onboarding.
-                  </div>
+                  <div>{t("roleSwap.legacyCard")}</div>
                   <button
                     type="button"
                     className="btn btn-primary"
                     onClick={() => void clearLegacyCompat()}
                     disabled={legacyCleared}
                   >
-                    Switch to role-based access (recommended)
+                    {t("roleSwap.switchAction")}
                   </button>
                 </div>
               )}
@@ -1187,29 +1281,26 @@ export default function SetupPage() {
           {step === 5 && (
             <div className="wizard-step-content">
               <div className="info-card">
-                <h3>Scan Wizarr servers & libraries</h3>
-                <p className="help-text">
-                  Runs as a background job and never blocks the wizard. Choose discovered IDs to
-                  fill the form.
-                </p>
+                <h3>{t("discovery.title")}</h3>
+                <p className="help-text">{t("discovery.help")}</p>
                 {!wizarrReady && (
                   <div className="banner banner-warn" role="status">
                     <div>
-                      <strong>Connection not confirmed.</strong> Confirm your Wizarr URL and API
-                      key on the previous step first.
+                      <strong>{t("discovery.notConfirmedTitle")}</strong>{" "}
+                      {t("discovery.notConfirmedDetail")}
                     </div>
                     <button
                       type="button"
                       className="btn btn-secondary btn-small"
                       onClick={() => jumpToStep(4)}
                     >
-                      Go to Wizarr connection
+                      {t("discovery.goToConnection")}
                     </button>
                   </div>
                 )}
                 {wizarrReady && (
                   <p>
-                    <span className="badge badge-success">Connection verified</span>
+                    <span className="badge badge-success">{t("discovery.verified")}</span>
                   </p>
                 )}
                 <div className="button-row">
@@ -1219,18 +1310,17 @@ export default function SetupPage() {
                     onClick={() => void runDiscover()}
                     disabled={!wizarrReady || discoverJob.running}
                   >
-                    {discoverJob.running ? "Scanning…" : "Scan Wizarr servers & libraries"}
+                    {discoverJob.running ? t("discovery.scanning") : t("discovery.scanAction")}
                   </button>
-                  {discoverJob.running && <span className="job-status">Running discovery job…</span>}
+                  {discoverJob.running && (
+                    <span className="job-status">{t("discovery.running")}</span>
+                  )}
                 </div>
                 {discoverError && (
                   <div className="banner banner-error" role="alert">
                     <div>
-                      <strong>Discovery failed:</strong> {discoverError}
-                      <p className="help-text">
-                        If this is an authentication or permission error (for example HTTP 401),
-                        re-test the Wizarr connection on step 4.
-                      </p>
+                      <strong>{t("discovery.failedTitle")}</strong> {discoverError}
+                      <p className="help-text">{t("discovery.authErrorHelp")}</p>
                     </div>
                   </div>
                 )}
@@ -1238,7 +1328,7 @@ export default function SetupPage() {
                   <div className="discover-results">
                     {discoveredServers.length > 0 && (
                       <div>
-                        <h4>Servers</h4>
+                        <h4>{t("discovery.servers")}</h4>
                         {discoveredServers.map((item) => (
                           <label key={`server-${item.id}`} className="checkbox-row">
                             <input
@@ -1254,7 +1344,7 @@ export default function SetupPage() {
                                 <span>{item.name}</span>
                               </>
                             ) : (
-                              <span>Server {item.id}</span>
+                              <span>{t("discovery.serverFallback", { id: item.id })}</span>
                             )}
                           </label>
                         ))}
@@ -1262,7 +1352,7 @@ export default function SetupPage() {
                     )}
                     {discoveredLibraries.length > 0 && (
                       <div>
-                        <h4>Libraries</h4>
+                        <h4>{t("discovery.libraries")}</h4>
                         {discoveredLibraries.map((item) => (
                           <label key={`library-${item.id}`} className="checkbox-row">
                             <input
@@ -1278,7 +1368,7 @@ export default function SetupPage() {
                                 <span>{item.name}</span>
                               </>
                             ) : (
-                              <span>Library {item.id}</span>
+                              <span>{t("discovery.libraryFallback", { id: item.id })}</span>
                             )}
                           </label>
                         ))}
@@ -1289,7 +1379,7 @@ export default function SetupPage() {
                       className="btn btn-secondary"
                       onClick={applyDiscoverSelection}
                     >
-                      Apply selected IDs
+                      {t("discovery.applySelection")}
                     </button>
                   </div>
                 )}
@@ -1318,19 +1408,25 @@ export default function SetupPage() {
                         : String(defaultFieldValue(field))
                     : raw;
                 const error = fieldErrors[field.key];
+                const localizedLabel = fieldLabel(field);
+                const localizedHelp = fieldHelp(field, fieldParams);
+                const localizedPlaceholder = fieldPlaceholder(field, fieldParams);
                 return (
                   <div className="card setting-card" key={field.key} data-field-key={field.key}>
                     <div className="setting-header">
                       <label className="setting-label" htmlFor={id}>
-                        {field.label}
+                        {localizedLabel}
                         {field.required && (
-                          <span className="required-mark" aria-label="required"> *</span>
+                          <span className="required-mark" aria-label={t("aria.required")}>
+                            {" "}
+                            *
+                          </span>
                         )}
                       </label>
                       <div className="badge-row">
                         {imported && (
                           <span className="badge badge-env">
-                            Imported from environment
+                            {t("badges.importedFromEnv")}
                             {envName && (
                               <>
                                 {" · "}
@@ -1341,7 +1437,7 @@ export default function SetupPage() {
                         )}
                         {configuredSecret && (
                           <>
-                            <span className="badge badge-muted">Configured</span>
+                            <span className="badge badge-muted">{t("badges.configured")}</span>
                             {secretMask && (
                               <span className="badge badge-muted mono">{secretMask}</span>
                             )}
@@ -1358,7 +1454,9 @@ export default function SetupPage() {
                           onChange={(event) => setField(field.key, event.target.checked)}
                         />
                         <span className="switch-track" aria-hidden="true" />
-                        <span>{Boolean(displayValue) ? "Enabled" : "Disabled"}</span>
+                        <span>
+                          {Boolean(displayValue) ? t("toggle.enabled") : t("toggle.disabled")}
+                        </span>
                       </label>
                     ) : field.type === "select" ? (
                       <select
@@ -1369,7 +1467,7 @@ export default function SetupPage() {
                       >
                         {(field.options || []).map((option) => (
                           <option key={option.value} value={option.value}>
-                            {option.label}
+                            {fieldOptionLabel(field, option, fieldParams)}
                           </option>
                         ))}
                       </select>
@@ -1389,8 +1487,8 @@ export default function SetupPage() {
                           configuredSecret
                             ? secretMask || "••••••••"
                             : imported && String(displayValue) === ""
-                              ? "Imported from environment — leave blank to keep"
-                              : field.placeholder || ""
+                              ? t("placeholder.importedFromEnv")
+                              : localizedPlaceholder
                         }
                         onChange={(event) => setField(field.key, event.target.value)}
                         autoComplete="off"
@@ -1405,7 +1503,7 @@ export default function SetupPage() {
                         ))}
                       </div>
                     )}
-                    <p className="help-text">{field.help}</p>
+                    <p className="help-text">{localizedHelp}</p>
                     <p className="key-hint mono">{field.key}</p>
                     {error && (
                       <p className="field-error" role="alert">
@@ -1421,33 +1519,37 @@ export default function SetupPage() {
           {step === 8 && (
             <div className="info-card">
               <p className="help-text">
-                Optional: add outbound webhooks (VPN onboarding, offboarding, notifications) after
-                setup from the <Link to="/webhooks">Webhooks</Link> page.
+                {t("finishStep.webhooksPrefix")}{" "}
+                <Link to="/webhooks">{t("finishStep.webhooksLink")}</Link>{" "}
+                {t("finishStep.webhooksSuffix")}
               </p>
             </div>
           )}
 
           {currentStep.testJobs && currentStep.testJobs.length > 0 && (
             <div className="test-connection-row">
-              <h3>Test connection</h3>
+              <h3>{t("testJobs.title")}</h3>
               <div className="button-row">
-                {currentStep.testJobs.map((job) => (
-                  <JobActionButton
-                    key={job.kind}
-                    kind={job.kind}
-                    label={job.label}
-                    successMessage={`${job.label} succeeded.`}
-                    onComplete={(completedJob) => {
-                      if (
-                        completedJob.kind === "test_wizarr" &&
-                        completedJob.status === "done"
-                      ) {
-                        setWizarrVerified(true);
-                        setDiscoverError(null);
-                      }
-                    }}
-                  />
-                ))}
+                {currentStep.testJobs.map((job) => {
+                  const jobLabel = testJobLabels[job.kind] ?? job.kind;
+                  return (
+                    <JobActionButton
+                      key={job.kind}
+                      kind={job.kind}
+                      label={jobLabel}
+                      successMessage={t("testJobs.succeeded", { label: jobLabel })}
+                      onComplete={(completedJob) => {
+                        if (
+                          completedJob.kind === "test_wizarr" &&
+                          completedJob.status === "done"
+                        ) {
+                          setWizarrVerified(true);
+                          setDiscoverError(null);
+                        }
+                      }}
+                    />
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1465,12 +1567,12 @@ export default function SetupPage() {
               onClick={goBack}
               disabled={step === 1 || finishing}
             >
-              Back
+              {t("actions.back")}
             </button>
             <div className="spacer" />
             {step < STEP_COUNT ? (
               <button type="button" className="btn btn-primary" onClick={goNext}>
-                Next
+                {t("actions.next")}
               </button>
             ) : (
               <button
@@ -1479,7 +1581,7 @@ export default function SetupPage() {
                 onClick={() => void finishSetup()}
                 disabled={finishing}
               >
-                {finishing ? "Finishing setup…" : "Finish Setup & Start Bot"}
+                {finishing ? t("actions.finishing") : t("actions.finish")}
               </button>
             )}
           </div>

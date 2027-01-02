@@ -1,0 +1,76 @@
+{
+  "cases": [
+    {
+      "expected": "de-DE",
+      "name": "exact canonical tag de-DE",
+      "preferred": ["de-DE"],
+      "supported": ["en", "de-DE"]
+    },
+    {
+      "expected": "de-DE",
+      "name": "case-insensitive de-de resolves to canonical de-DE",
+      "preferred": ["de-de"],
+      "supported": ["en", "de-DE"]
+    },
+    {
+      "expected": "de-DE",
+      "name": "bare base de resolves to a unique German locale",
+      "preferred": ["de"],
+      "supported": ["en", "de-DE"]
+    },
+    {
+      "expected": "de-DE",
+      "name": "regional de-AT resolves to a unique German locale",
+      "preferred": ["de-AT"],
+      "supported": ["en", "de-DE"]
+    },
+    {
+      "expected": "en",
+      "name": "unsupported fr falls back to en",
+      "preferred": ["fr"],
+      "supported": ["en", "de-DE"]
+    },
+    {
+      "expected": "en",
+      "name": "unsupported navigator languages fall back to en",
+      "preferred": ["fr-FR", "es-ES"],
+      "supported": ["en", "de-DE"]
+    },
+    {
+      "expected": "de-DE",
+      "name": "ordered preference list picks first supported tag",
+      "preferred": ["fr", "de", "en"],
+      "supported": ["en", "de-DE"]
+    },
+    {
+      "expected": "pt-BR",
+      "name": "exact pt-BR",
+      "preferred": ["pt-BR"],
+      "supported": ["en", "pt-BR", "pt-PT"]
+    },
+    {
+      "expected": "en",
+      "name": "ambiguous bare pt is not guessed",
+      "preferred": ["pt"],
+      "supported": ["en", "pt-BR", "pt-PT"]
+    },
+    {
+      "expected": "pt-PT",
+      "name": "exact pt-PT",
+      "preferred": ["pt-PT"],
+      "supported": ["en", "pt-BR", "pt-PT"]
+    },
+    {
+      "expected": "pt-PT",
+      "name": "ambiguous bare pt skipped for next exact regional match",
+      "preferred": ["pt", "pt-PT"],
+      "supported": ["en", "pt-BR", "pt-PT"]
+    },
+    {
+      "expected": "en",
+      "name": "empty preferred list falls back to en",
+      "preferred": [],
+      "supported": ["en", "de-DE"]
+    }
+  ]
+}

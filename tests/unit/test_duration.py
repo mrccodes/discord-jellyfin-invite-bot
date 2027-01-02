@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests.unit.test_onboarding import SYNTH_A, install_synthetic_locale
 from usherr.duration import format_duration, parse_duration
 from usherr.models import DurationError
 
@@ -79,3 +80,47 @@ def test_parse_duration_invalid_max_days() -> None:
 )
 def test_format_duration(td: timedelta, expected: str) -> None:
     assert format_duration(td) == expected
+
+
+def _synthetic_duration_catalog() -> dict[str, object]:
+    return {
+        "bot": {
+            "duration": {
+                "examples": "SYNTH-EXAMPLES",
+                "invalid": "SYNTH-INVALID {{text}} {{examples}}",
+                "maximum": "SYNTH-MAX {{max_days}} {{examples}}",
+                "minimum": "SYNTH-MIN {{examples}}",
+                "required": "SYNTH-REQ {{examples}}",
+                "units": {
+                    "days": "D",
+                    "hours": "H",
+                    "minutes": "M",
+                    "seconds": "S",
+                },
+                "zero": "SYNTH-ZERO",
+            }
+        }
+    }
+
+
+def test_parse_duration_and_format_duration_localized(monkeypatch) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, _synthetic_duration_catalog())
+
+    with pytest.raises(DurationError, match="SYNTH-REQ SYNTH-EXAMPLES"):
+        parse_duration("", locale=SYNTH_A)
+    with pytest.raises(DurationError, match="SYNTH-INVALID 'abc' SYNTH-EXAMPLES"):
+        parse_duration("abc", locale=SYNTH_A)
+    with pytest.raises(DurationError, match="SYNTH-MIN SYNTH-EXAMPLES"):
+        parse_duration("0m", locale=SYNTH_A)
+    with pytest.raises(DurationError, match="SYNTH-MAX 30 SYNTH-EXAMPLES"):
+        parse_duration("31d", max_days=30, locale=SYNTH_A)
+    assert parse_duration("2h", locale=SYNTH_A) == timedelta(hours=2)
+
+    assert format_duration(timedelta(0), locale=SYNTH_A) == "SYNTH-ZERO"
+    assert format_duration(timedelta(days=2, hours=3, minutes=30), locale=SYNTH_A) == "2D 3H 30M"
+    assert format_duration(timedelta(seconds=-45), locale=SYNTH_A) == "-45S"
+
+    # Unsupported locales fall back to the English catalog.
+    with pytest.raises(DurationError, match="Duration is required"):
+        parse_duration("", locale="fr-FR")
+    assert format_duration(timedelta(minutes=5), locale="fr-FR") == "5m"

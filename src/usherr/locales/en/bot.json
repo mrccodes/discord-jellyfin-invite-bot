@@ -1,0 +1,248 @@
+{
+  "access": {
+    "admin": {
+      "guestpass": "🎟️ Guest pass for <@{{uid}}> (`{{username}}`) set until {{expires_at}} ({{duration}}, action: {{action}})",
+      "guestpass_expired_deleted": "⌛ Guest pass expired for <@{{uid}}> (accounts deleted)",
+      "guestpass_expired_disabled": "⌛ Guest pass expired for <@{{uid}}> (access disabled)",
+      "guestpass_failed": "⚠️ `/guestpass` for <@{{uid}}> failed at Wizarr: {{error}}",
+      "guestpass_reason": "🎟️ Guest pass for <@{{uid}}> (`{{username}}`) set until {{expires_at}} ({{duration}}, action: {{action}}): {{reason}}",
+      "kick_report": "🧹 {{report}}",
+      "reconcile_check_failed": "⚠️ Could not check Jellyfin access state for <@{{uid}}>: {{error}}",
+      "reconcile_update_failed": "⚠️ Could not update Jellyfin access for <@{{uid}}>: {{error}}",
+      "suspended": "⏸️ Suspended <@{{uid}}> (`{{username}}`) until {{until}}",
+      "suspended_reason": "⏸️ Suspended <@{{uid}}> (`{{username}}`) until {{until}}: {{reason}}",
+      "suspension_ended": "▶️ Suspension ended for <@{{uid}}>",
+      "unblocked": "🔓 Unblocked <@{{uid}}> (`{{username}}`) by {{actor}}",
+      "unsuspended": "▶️ Unsuspended <@{{uid}}> (`{{username}}`)"
+    },
+    "dm": {
+      "guestpass_active": "Hi {{greeting}}! Your guest pass gives you access until {{expires_at}}.",
+      "guestpass_active_reason": "Hi {{greeting}}! Your guest pass gives you access until {{expires_at}}. Reason: {{reason}}",
+      "guestpass_expired_disabled": "Your guest pass has expired. Your media server access has been disabled.",
+      "guestpass_expired_removed": "Your guest pass has expired and your media server account has been removed.",
+      "restored": "Your media server access has been restored.",
+      "suspended": "Your media server access has been suspended until {{until}}.",
+      "suspended_reason": "Your media server access has been suspended until {{until}}. Reason: {{reason}}"
+    },
+    "guestpass": {
+      "granted_summary": "Guest pass granted to {{username}} until {{until}}",
+      "invite_failed": "Couldn't create a guest pass invite right now — an admin has been notified.",
+      "invite_failed_summary": "Guestpass invite failed",
+      "invite_sent": "Guest pass invite sent to {{username}}. The {{duration}} guest pass clock starts when the invite is redeemed.",
+      "invite_sent_summary": "Guest pass invite sent to {{username}}",
+      "no_jellyfin": "No Jellyfin account found for this user; re-invite them first.",
+      "reinvite": "{{username}} was kicked or their guest pass expired; re-invite them first.",
+      "reinvite_summary": "User must be re-invited first"
+    },
+    "kick": {
+      "aborted": "Kick aborted for {{username}}: could not record blocklist entry; no changes were made",
+      "completed": "Kick completed for {{username}}",
+      "completed_with_issues": "Kick completed with issues for {{username}}",
+      "preview": "Preview: would blocklist, delete pending invite, remove Jellyfin/Seerr/Questorr accounts, and kick from Discord. Re-run with confirm: true to execute.",
+      "preview_summary": "Kick preview (not executed)"
+    },
+    "step": {
+      "account_disabled": "account disabled in Jellyfin",
+      "already_gone": "already gone",
+      "discord_kick_failed": "kick failed (missing permission or role hierarchy)",
+      "invitation_deleted": "deleted pending invitation",
+      "invitation_none": "no pending invitation",
+      "jellyfin_none": "no Jellyfin account found",
+      "mapping_deleted": "deleted mapping",
+      "not_resolvable": "not resolvable",
+      "seerr_disabled": "KICK_DELETE_SEERR disabled",
+      "seerr_none": "no Seerr user found",
+      "skipped_error": "skipped: {{error}}",
+      "suspension_updated": "suspension updated",
+      "user_deleted": "deleted user {{id}}"
+    },
+    "suspend": {
+      "already_disabled": "Jellyfin account is already disabled outside usherr; refusing to claim ownership.",
+      "already_disabled_summary": "Account already disabled",
+      "no_jellyfin": "No Jellyfin account found for this user.",
+      "policy_access_denied": "Jellyfin refused access to this account's policy (403 Forbidden).",
+      "policy_access_denied_summary": "Jellyfin refused policy access",
+      "policy_read_failed": "Could not read Jellyfin policy: {{error}}",
+      "policy_read_failed_summary": "Could not read Jellyfin policy",
+      "policy_update_denied": "Jellyfin refused to disable this account (403 Forbidden) — server admins/owners cannot be disabled by usherr.",
+      "policy_update_denied_summary": "Jellyfin refused policy update",
+      "policy_update_failed": "Could not disable Jellyfin access: {{error}}",
+      "policy_update_failed_summary": "Jellyfin policy update failed",
+      "summary": "Suspended {{username}} until {{until}}"
+    },
+    "unblock": {
+      "done": "Unblocked {{username}} (media accounts are not restored).",
+      "not_blocklisted": "User was not blocklisted.",
+      "not_blocklisted_summary": "Not blocklisted",
+      "summary": "Unblocked {{username}}"
+    },
+    "unsuspend": {
+      "already_ended": "Suspension was already ended.",
+      "already_ended_summary": "Suspension was already ended",
+      "none": "No active suspension.",
+      "none_summary": "No active suspension",
+      "summary": "Unsuspended {{username}}"
+    }
+  },
+  "common": {
+    "blocklisted": "User is blocklisted; run /unblock first.",
+    "bot_account": "That's a bot account.",
+    "could_not_resolve_jellyfin": "Could not resolve Jellyfin account",
+    "jellyfin_query_failed": "Could not query Jellyfin: {{error}}",
+    "no_jellyfin_summary": "No Jellyfin account",
+    "summary": {
+      "target_is_bot": "target is a bot",
+      "target_not_in_guild": "target not in guild",
+      "user_blocklisted": "user is blocklisted"
+    }
+  },
+  "duration": {
+    "examples": "Examples: 30m, 12h, 7d, 2w, 1d12h.",
+    "invalid": "Invalid duration {{text}}. {{examples}}",
+    "maximum": "Duration must be at most {{max_days}} days. {{examples}}",
+    "minimum": "Duration must be at least 1 minute. {{examples}}",
+    "required": "Duration is required. {{examples}}",
+    "units": {
+      "days": "d",
+      "hours": "h",
+      "minutes": "m",
+      "seconds": "s"
+    },
+    "zero": "0m"
+  },
+  "invite": {
+    "admin": {
+      "dm_failed": "⚠️ Admin invite for <@{{uid}}> (`{{username}}`) failed: couldn't DM target.",
+      "resent": "✉️ Admin re-sent invite to <@{{uid}}> (`{{username}}`) via DM.",
+      "sent": "✉️ Admin invite sent to <@{{uid}}> (`{{username}}`) via DM.",
+      "wizarr_failed": "⚠️ `/invite` for <@{{uid}}> failed at Wizarr: {{error}}"
+    },
+    "admin_member_not_in_server": "That user is not in this server.",
+    "admin_permission_required": "You need the Manage Server permission to invite other users.",
+    "dm": {
+      "greeting": "Hi {{greeting}}! Here is your personal invite link:",
+      "guestpass_no_expiry": "This guest pass gives you {{duration}} of access once redeemed — the clock starts when you redeem this link. The link is single-use.",
+      "guestpass_with_expiry": "This guest pass gives you {{duration}} of access once redeemed — the clock starts when you redeem this link. The link is single-use and expires in {{days}} day(s).",
+      "instructions": "Open it to create your media server account — the wizard walks you through the rest (apps, requests, Discord).",
+      "single_use": "This link is single-use.",
+      "single_use_expires": "This link is single-use and expires in {{days}} day(s)."
+    },
+    "dm_failed": {
+      "admin_blocked": "Couldn't DM {{username}} — they may have DMs closed or blocked the bot.",
+      "admin_closed": "Couldn't DM {{username}} — they may have DMs closed.",
+      "self_again": "I couldn't DM you — enable DMs from this server and run `/invite` again.",
+      "self_retry": "I couldn't DM you — enable DMs from server members and try again."
+    },
+    "gate_blocked": "Onboarding is temporarily unavailable — an admin has been notified.",
+    "gate_blocked_summary": "onboarding gate blocked",
+    "mapped": {
+      "admin": "{{username}} is already set up and linked to Seerr.",
+      "self": "You're already set up and linked to Seerr. If you need your invite or login link again, ask an admin."
+    },
+    "resent": {
+      "admin": "Invite re-sent to {{username}} via DM.",
+      "self": "I re-sent your invite link via DM."
+    },
+    "self_serve": {
+      "blocklisted": "You are blocklisted and cannot request an invite.",
+      "disabled": "Self-serve invites are disabled — ask an admin.",
+      "role_required": "You don't have the role required to request an invite.",
+      "wrong_channel": "Please use `/invite` in <#{{channel_id}}>."
+    },
+    "sent": {
+      "admin": "Invite sent to {{username}} via DM.",
+      "summary": "Invite sent to {{username}}",
+      "user_facing": "Sent! Check your DMs for your personal invite link."
+    },
+    "summary": {
+      "already_mapped": "already mapped",
+      "dm_failed": "pending invite DM failed",
+      "dm_failed_self": "DM failed",
+      "dm_failed_target": "DM failed for target",
+      "invite_used": "invite already used",
+      "permission_denied": "permission denied",
+      "resent": "pending invite re-sent",
+      "role_required": "role required",
+      "self_serve_disabled": "self-serve disabled",
+      "wizarr_failed": "Wizarr invite creation failed",
+      "wrong_channel": "wrong channel"
+    },
+    "used": {
+      "admin": "{{username}} already used their invite — finishing the account link now.",
+      "live_self": "You already used your invite — finishing the account link now. You'll get a DM when it's ready.",
+      "self": "Your invite was already used — I'm still finishing the account link. You'll get a DM when it's ready."
+    },
+    "wizarr_failed": "Couldn't create an invite right now — an admin has been notified."
+  },
+  "membership": {
+    "admin": {
+      "auto_invite_failed": "⚠️ Auto-invite for new member <@{{uid}}> (`{{username}}`) failed: {{error}}",
+      "blocklisted_rejoin": "🚫 Blocklisted user <@{{uid}}> (`{{username}}`) rejoined; no invite sent.",
+      "dm_closed": "ℹ️ New member <@{{uid}}> (`{{username}}`) joined but I couldn't DM their invite (DMs closed). They can run `/invite` once DMs are open."
+    },
+    "summary": {
+      "already_mapped": "Already mapped",
+      "auto_invite_disabled": "Auto-invite disabled",
+      "auto_invite_failed": "Auto-invite failed",
+      "auto_invite_failed_dm_closed": "Auto-invite failed (DMs closed)",
+      "blocklisted_rejoin": "Blocklisted user rejoined; no invite sent",
+      "ignored_join": "Ignored member join",
+      "invite_used": "Invite already used; finishing link",
+      "pending_resent": "Pending invite re-sent"
+    }
+  },
+  "notifications": {
+    "admin": {
+      "default_role_forbidden": "⚠️ Could not give default role `{{role_name}}` to <@{{uid}}>: give the bot `Manage Roles` and make sure its role is above `{{role_name}}`.",
+      "default_role_missing": "⚠️ `USER_DEFAULT_DISCORD_ROLE_ID` {{role_id}} does not exist in the server.",
+      "hide_channel_failed": "⚠️ Could not hide <#{{channel_id}}> from <@{{uid}}>: give the bot `Manage Channels` on that channel and make sure the bot's role is above the member's highest role.",
+      "member_role_missing": "⚠️ Member role id {{role_id}} does not exist in the server.",
+      "swap_failed": "⚠️ Could not swap onboarding roles for <@{{uid}}>: {{error}}",
+      "swap_forbidden": "⚠️ Could not swap onboarding roles for <@{{uid}}>: give the bot `Manage Roles` and make sure its role is above the onboarding and member roles."
+    }
+  },
+  "onboarding": {
+    "admin": {
+      "linked": "🔗 Manually linked <@{{uid}}> (`{{username}}`) → Seerr user `{{seerr_username}}` (#{{seerr_id}})",
+      "linked_by": "🔗 Manually linked <@{{uid}}> (`{{username}}`) → Seerr user `{{seerr_username}}` (#{{seerr_id}}) by {{actor}}",
+      "linking_failed": "⚠️ Linking failed {{count}}x for <@{{uid}}> (Jellyfin user `{{jellyfin_username}}`): {{error}}",
+      "mapped": "✅ Mapped <@{{uid}}> (`{{username}}`) -> Seerr user `{{seerr_id}}` (Jellyfin `{{jellyfin_username}}`)"
+    },
+    "dm": {
+      "mapped": "You're all set! Your Discord account is now linked to Seerr, so anything you request from Discord shows up under your account."
+    },
+    "link": {
+      "done": "Linked {{display_name}} to Seerr user **{{seerr_username}}** (#{{seerr_id}}).",
+      "done_hidden": "Linked {{display_name}} to Seerr user **{{seerr_username}}** (#{{seerr_id}}). The invites channel is hidden from them.",
+      "done_hide_failed": "Linked {{display_name}} to Seerr user **{{seerr_username}}** (#{{seerr_id}}). (Couldn't hide the invites channel — check logs/admin channel.)",
+      "list_failed": "Could not read Seerr users from Questorr: {{error}}",
+      "member_not_in_server": "That member is not in this server.",
+      "multiple_matches": "Multiple Seerr users match `{{query}}`: {{listing}}. Re-run with the numeric id.",
+      "no_match": "No Seerr user matches `{{query}}`. Try their exact Seerr username, email or numeric id — if they don't have a Seerr account yet, they need to log into Seerr once first.",
+      "rejected": "Questorr rejected the mapping: {{error}}",
+      "summary": {
+        "done": "Linked {{username}} to Seerr user #{{seerr_id}}",
+        "list_failed": "could not list Seerr users",
+        "multiple_matches": "multiple Seerr user matches",
+        "no_match": "no Seerr user match",
+        "rejected": "Questorr rejected mapping"
+      }
+    }
+  },
+  "report": {
+    "status": {
+      "failed": "failed",
+      "ok": "ok",
+      "skipped": "skipped"
+    },
+    "step": "- {{name}}: {{status}}",
+    "step_detail": "- {{name}}: {{status}} ({{detail}})"
+  },
+  "webhooks": {
+    "admin": {
+      "delivery_failed": "⚠️ Webhook '{{hook}}' failed permanently after {{attempts}} attempts (event {{event_id}}): {{error}}",
+      "gate_failed": "⚠️ Onboarding gate '{{hook}}' failed (event {{event_id}}): {{error}}",
+      "gate_interrupted": "⚠️ Webhook gate '{{hook}}' was interrupted by a restart (event {{event_id}}); marked failed."
+    }
+  }
+}

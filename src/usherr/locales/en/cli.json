@@ -1,0 +1,17 @@
+{
+  "checkConfig": {
+    "ok": "Configuration OK",
+    "setupIncomplete": "Configuration OK (setup incomplete — open the Web UI)"
+  },
+  "configError": {
+    "header": "Configuration error:"
+  },
+  "parser": {
+    "checkConfigHelp": "Validate bootstrap env and database settings and exit.",
+    "description": "usherr - Discord media access lifecycle bot",
+    "versionHelp": "Print the usherr version and exit."
+  },
+  "privilegedIntents": {
+    "required": "Error: the Server Members Intent is required but is not enabled.\nEnable it in the Discord Developer Portal → your application → Bot → Privileged Gateway Intents → Server Members Intent, then restart usherr."
+  }
+}

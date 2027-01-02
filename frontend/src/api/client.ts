@@ -13,6 +13,7 @@ import type {
   WebhookInput,
   WebhookRecord,
 } from "./types";
+import { i18n } from "../i18n";
 
 let csrfToken = "";
 
@@ -97,6 +98,10 @@ export async function apiRequest<T>(
   const method = (options.method || "GET").toUpperCase();
   const mutating = !["GET", "HEAD", "OPTIONS"].includes(method);
   const headers: Record<string, string> = { Accept: "application/json" };
+  if (path.startsWith("/api")) {
+    const activeLocale = i18n.language || "en";
+    headers["X-Usherr-Locale"] = activeLocale;
+  }
   if (mutating) {
     headers["Content-Type"] = "application/json";
     if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
@@ -122,7 +127,10 @@ export async function apiRequest<T>(
       const data = await parseResponse(response);
       if (!response.ok) {
         throw new ApiError(
-          errorMessageFrom(data, `Request failed with HTTP ${response.status}`),
+          errorMessageFrom(
+            data,
+            i18n.t("common:errors.httpStatus", { status: response.status }),
+          ),
           response.status,
           data,
         );
@@ -130,18 +138,14 @@ export async function apiRequest<T>(
       return data as T;
     } catch (error) {
       if (error instanceof ApiError) throw error;
-      lastError = new ApiError(
-        "Could not reach the usherr server. Retrying may help — your session and setup progress are preserved.",
-        0,
-        null,
-      );
+      lastError = new ApiError(i18n.t("common:errors.network"), 0, null);
       if (attempt < MAX_RETRIES) {
         await sleep(300 * 2 ** attempt);
         continue;
       }
     }
   }
-  throw lastError ?? new ApiError("Network request failed", 0, null);
+  throw lastError ?? new ApiError(i18n.t("common:errors.networkRequestFailed"), 0, null);
 }
 
 function unwrapList<T>(data: unknown, keys: string[]): T[] {

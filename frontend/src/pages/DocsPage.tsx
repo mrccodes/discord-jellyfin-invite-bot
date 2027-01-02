@@ -6,18 +6,73 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 import ReactMarkdown, { type Components } from "react-markdown";
-import { Link, useLocation, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import remarkGfm from "remark-gfm";
 
 import { api } from "../api/client";
 import type { DocContent, DocIndexEntry } from "../api/types";
+import { getActiveLocale, getSupportedLocales } from "../i18n";
 import { errorToMessage, slugifyHeading } from "../utils/format";
 
 interface TocItem {
   id: string;
   text: string;
   level: number;
+}
+
+interface BaseDoc {
+  base: string;
+  selected: DocIndexEntry;
+  english?: DocIndexEntry;
+  localized?: DocIndexEntry;
+}
+
+const LANG_SUFFIX_RE = /^(.+?)\.([a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)$/;
+
+function entryLang(entry: DocIndexEntry): string {
+  return entry.lang || "en";
+}
+
+function entryBase(entry: DocIndexEntry): string {
+  return entry.base || entry.slug;
+}
+
+function stripLangSuffix(slug: string): string {
+  const match = LANG_SUFFIX_RE.exec(slug);
+  return match ? match[1] : slug;
+}
+
+function sectionLabel(t: TFunction<"docs">, section: string): string {
+  switch (section) {
+    case "Overview":
+      return t("sections.overview");
+    case "Getting Started":
+      return t("sections.gettingStarted");
+    case "Reference":
+      return t("sections.reference");
+    case "Guides":
+      return t("sections.guides");
+    case "Documentation":
+      return t("sections.documentation");
+    default:
+      return section;
+  }
+}
+
+function resolveDocHref(href: string, slugByBase: Map<string, string>): string {
+  const match = /^([^?#]*)([?#].*)?$/.exec(href);
+  if (!match) return href;
+  const path = match[1] ?? href;
+  const suffix = match[2] ?? "";
+  if (!path.startsWith("/docs/")) return href;
+  const rest = path.slice("/docs/".length);
+  if (!rest || rest.includes("/")) return href;
+  const target = slugByBase.get(rest);
+  if (!target) return href;
+  return `/docs/${target}${suffix}`;
 }
 
 function stripInlineMarkdown(text: string): string {
@@ -65,42 +120,12 @@ function headingId(children: ReactNode): string {
   return slugifyHeading(nodeText(children)) || "section";
 }
 
-const MARKDOWN_COMPONENTS: Components = {
-  h1: ({ children }) => <h1 id={headingId(children)}>{children}</h1>,
-  h2: ({ children }) => <h2 id={headingId(children)}>{children}</h2>,
-  h3: ({ children }) => <h3 id={headingId(children)}>{children}</h3>,
-  h4: ({ children }) => <h4 id={headingId(children)}>{children}</h4>,
-  a: ({ href, children }) => {
-    if (href && href.startsWith("/")) {
-      return <Link to={href}>{children}</Link>;
-    }
-    if (href && /^https?:\/\//i.test(href)) {
-      return (
-        <a href={href} target="_blank" rel="noreferrer noopener">
-          {children}
-        </a>
-      );
-    }
-    return <a href={href}>{children}</a>;
-  },
-  table: ({ children }) => (
-    <div className="table-wrap">
-      <table>{children}</table>
-    </div>
-  ),
-};
-
-const AI_DISCLAIMER = (
-  <>
-    <strong>AI disclaimer:</strong> The code in this project was written and tested by AI —
-    DeepSeek V4.1 Flash, GLM-5.2, and Hy4.1 Flash — with architecture review passes, and has not
-    been thoroughly reviewed or tested by hand. It works for the maintainer's setup, but it may
-    have bugs or security issues, so please look it over before running it on your own server.
-  </>
-);
-
 export default function DocsPage() {
+  const { t } = useTranslation("docs");
+  const activeLocale = getActiveLocale();
   const { slug: routeSlug } = useParams<{ slug?: string }>();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [docs, setDocs] = useState<DocIndexEntry[]>([]);
   const [docsLoading, setDocsLoading] = useState(true);
   const [docsError, setDocsError] = useState<string | null>(null);
@@ -128,11 +153,47 @@ export default function DocsPage() {
     void loadDocs();
   }, [loadDocs]);
 
+  const docsByBase = useMemo(() => {
+    const groups = new Map<string, DocIndexEntry[]>();
+    for (const entry of docs) {
+      const base = entryBase(entry);
+      const existing = groups.get(base);
+      if (existing) existing.push(entry);
+      else groups.set(base, [entry]);
+    }
+    const index = new Map<string, BaseDoc>();
+    for (const [base, variants] of groups) {
+      const english = variants.find((entry) => entryLang(entry) === "en");
+      const localized =
+        activeLocale !== "en"
+          ? variants.find((entry) => entryLang(entry) === activeLocale)
+          : undefined;
+      const selected = localized ?? english;
+      if (!selected) continue;
+      index.set(base, { base, selected, english, localized });
+    }
+    return index;
+  }, [docs, activeLocale]);
+
+  const navDocs = useMemo(
+    () => Array.from(docsByBase.values()).map((entry) => entry.selected),
+    [docsByBase],
+  );
+
+  const slugByBase = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const [base, entry] of docsByBase) {
+      map.set(base, entry.selected.slug);
+    }
+    return map;
+  }, [docsByBase]);
+
   const selectedSlug = useMemo(() => {
     if (routeSlug) return routeSlug;
-    if (docs.some((entry) => entry.slug === "index")) return "index";
-    return docs[0]?.slug || "";
-  }, [routeSlug, docs]);
+    const indexDoc = docsByBase.get("index");
+    if (indexDoc) return indexDoc.selected.slug;
+    return navDocs[0]?.slug || "";
+  }, [routeSlug, docsByBase, navDocs]);
 
   const storeDoc = useCallback((slug: string, doc: DocContent) => {
     if (cacheRef.current[slug]) return;
@@ -171,8 +232,8 @@ export default function DocsPage() {
   }, [selectedSlug, reloadToken, storeDoc]);
 
   useEffect(() => {
-    if (!query.trim() || docs.length === 0) return;
-    const missing = docs.filter((entry) => !cacheRef.current[entry.slug]);
+    if (!query.trim() || navDocs.length === 0) return;
+    const missing = navDocs.filter((entry) => !cacheRef.current[entry.slug]);
     if (missing.length === 0) return;
     let cancelled = false;
     void Promise.allSettled(
@@ -188,13 +249,44 @@ export default function DocsPage() {
     return () => {
       cancelled = true;
     };
-  }, [query, docs, storeDoc]);
+  }, [query, navDocs, storeDoc]);
+
+  const previousLocaleRef = useRef(activeLocale);
+  useEffect(() => {
+    if (previousLocaleRef.current === activeLocale) return;
+    if (docsLoading && docs.length === 0) return;
+    previousLocaleRef.current = activeLocale;
+    if (!routeSlug) return;
+    const entry = docs.find((candidate) => candidate.slug === routeSlug);
+    const base = entry ? entryBase(entry) : stripLangSuffix(routeSlug);
+    const variants = docs.filter((candidate) => entryBase(candidate) === base);
+    const localized =
+      activeLocale !== "en"
+        ? variants.find((candidate) => entryLang(candidate) === activeLocale)
+        : undefined;
+    const english = variants.find((candidate) => entryLang(candidate) === "en");
+    const target = localized?.slug ?? english?.slug ?? base;
+    if (target && target !== routeSlug) {
+      navigate(`/docs/${target}${location.search}`, {
+        replace: true,
+        state: location.state,
+      });
+    }
+  }, [
+    activeLocale,
+    docs,
+    docsLoading,
+    routeSlug,
+    navigate,
+    location.search,
+    location.state,
+  ]);
 
   const normalizedQuery = query.trim().toLowerCase();
 
   const filteredDocs = useMemo(() => {
-    if (!normalizedQuery) return docs;
-    return docs.filter((entry) => {
+    if (!normalizedQuery) return navDocs;
+    return navDocs.filter((entry) => {
       const doc = contentCache[entry.slug];
       const haystack = [
         entry.title,
@@ -207,7 +299,7 @@ export default function DocsPage() {
         .toLowerCase();
       return haystack.includes(normalizedQuery);
     });
-  }, [docs, contentCache, normalizedQuery]);
+  }, [navDocs, contentCache, normalizedQuery]);
 
   const groupedDocs = useMemo(() => {
     const groups = new Map<string, DocIndexEntry[]>();
@@ -223,7 +315,51 @@ export default function DocsPage() {
   const doc = selectedSlug ? contentCache[selectedSlug] : undefined;
   const markdown = doc?.markdown || "";
   const toc = useMemo(() => extractToc(markdown), [markdown]);
-  const location = useLocation();
+
+  const fallbackLanguage = useMemo(() => {
+    const meta = getSupportedLocales().find((locale) => locale.code === activeLocale);
+    return meta?.nativeName || activeLocale;
+  }, [activeLocale]);
+
+  const fallbackNotice = useMemo(() => {
+    if (activeLocale === "en" || !selectedSlug) return false;
+    const entry = routeSlug
+      ? docs.find((candidate) => candidate.slug === routeSlug)
+      : navDocs.find((candidate) => candidate.slug === selectedSlug);
+    if (!entry) return false;
+    if (entryLang(entry) !== "en") return false;
+    const group = docsByBase.get(entryBase(entry));
+    if (!group || group.localized) return false;
+    return true;
+  }, [activeLocale, selectedSlug, routeSlug, docs, navDocs, docsByBase]);
+
+  const markdownComponents = useMemo<Components>(
+    () => ({
+      h1: ({ children }) => <h1 id={headingId(children)}>{children}</h1>,
+      h2: ({ children }) => <h2 id={headingId(children)}>{children}</h2>,
+      h3: ({ children }) => <h3 id={headingId(children)}>{children}</h3>,
+      h4: ({ children }) => <h4 id={headingId(children)}>{children}</h4>,
+      a: ({ href, children }) => {
+        if (href && href.startsWith("/")) {
+          return <Link to={resolveDocHref(href, slugByBase)}>{children}</Link>;
+        }
+        if (href && /^https?:\/\//i.test(href)) {
+          return (
+            <a href={href} target="_blank" rel="noreferrer noopener">
+              {children}
+            </a>
+          );
+        }
+        return <a href={href}>{children}</a>;
+      },
+      table: ({ children }) => (
+        <div className="table-wrap">
+          <table>{children}</table>
+        </div>
+      ),
+    }),
+    [slugByBase],
+  );
 
   useEffect(() => {
     const hash = location.hash.slice(1);
@@ -239,30 +375,31 @@ export default function DocsPage() {
     });
     return () => cancelAnimationFrame(frame);
   }, [location.hash, markdown, selectedSlug, docs.length]);
+
   const isIndexDoc =
-    selectedSlug === "index" || selectedSlug === "index.md" || (!routeSlug && selectedSlug === "index");
+    selectedSlug === "index" ||
+    selectedSlug === "index.md" ||
+    selectedSlug.startsWith("index.") ||
+    (!routeSlug && selectedSlug === "index");
   const showDisclaimer =
     isIndexDoc && markdown.length > 0 && !/DeepSeek V4\.1 Flash/i.test(markdown);
   const searchingContent =
-    Boolean(normalizedQuery) && docs.some((entry) => !contentCache[entry.slug]);
+    Boolean(normalizedQuery) && navDocs.some((entry) => !contentCache[entry.slug]);
 
   return (
     <div className="page docs-page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Help & reference</p>
-          <h1>Documentation</h1>
-          <p className="muted">
-            Search, browse and read the in-app guides. Everything is bundled with usherr — no
-            external site required.
-          </p>
+          <p className="eyebrow">{t("eyebrow")}</p>
+          <h1>{t("title")}</h1>
+          <p className="muted">{t("description")}</p>
         </div>
       </div>
 
       {docsLoading && docs.length === 0 && (
         <div className="card loading-card">
           <div className="spinner" aria-hidden="true" />
-          <span>Loading documentation…</span>
+          <span>{t("loading")}</span>
         </div>
       )}
 
@@ -274,23 +411,23 @@ export default function DocsPage() {
             className="btn btn-secondary btn-small"
             onClick={() => void loadDocs()}
           >
-            Retry
+            {t("actions.retry")}
           </button>
         </div>
       )}
 
       {!docsLoading && !docsError && docs.length === 0 && (
         <div className="card">
-          <p className="muted">No documentation files are available.</p>
+          <p className="muted">{t("empty")}</p>
         </div>
       )}
 
       {docs.length > 0 && (
         <div className="docs-layout">
-          <aside className="card docs-sidebar" aria-label="Documentation navigation">
+          <aside className="card docs-sidebar" aria-label={t("nav.label")}>
             <div className="field">
               <label className="setting-label" htmlFor="docs-search">
-                Search documentation
+                {t("search.label")}
               </label>
               <div className="input-row">
                 <input
@@ -299,7 +436,7 @@ export default function DocsPage() {
                   type="search"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Search titles and content…"
+                  placeholder={t("search.placeholder")}
                 />
                 {query && (
                   <button
@@ -307,24 +444,24 @@ export default function DocsPage() {
                     className="btn btn-ghost btn-small"
                     onClick={() => setQuery("")}
                   >
-                    Clear
+                    {t("actions.clear")}
                   </button>
                 )}
               </div>
               {searchingContent && (
                 <p className="help-text" role="status">
-                  Searching document contents…
+                  {t("search.searching")}
                 </p>
               )}
             </div>
 
-            <nav className="docs-nav" aria-label="Documentation pages">
+            <nav className="docs-nav" aria-label={t("nav.pagesLabel")}>
               {groupedDocs.length === 0 ? (
-                <p className="muted">No documents match “{query}”.</p>
+                <p className="muted">{t("search.noMatches", { query })}</p>
               ) : (
                 groupedDocs.map(([section, entries]) => (
                   <div className="docs-nav-group" key={section}>
-                    <span className="docs-nav-section">{section}</span>
+                    <span className="docs-nav-section">{sectionLabel(t, section)}</span>
                     {entries.map((entry) => (
                       <Link
                         key={entry.slug}
@@ -343,11 +480,11 @@ export default function DocsPage() {
             </nav>
           </aside>
 
-          <article className="card docs-content" aria-label="Document content">
+          <article className="card docs-content" aria-label={t("content.label")}>
             {docLoading && !doc && (
               <div className="loading-row">
                 <div className="spinner" aria-hidden="true" />
-                <span>Loading document…</span>
+                <span>{t("content.loading")}</span>
               </div>
             )}
             {docError && !doc && (
@@ -358,29 +495,37 @@ export default function DocsPage() {
                   className="btn btn-secondary btn-small"
                   onClick={() => setReloadToken((value) => value + 1)}
                 >
-                  Retry
+                  {t("actions.retry")}
                 </button>
               </div>
             )}
             {!selectedSlug && (
-              <p className="muted">Select a document from the sidebar.</p>
+              <p className="muted">{t("content.selectPrompt")}</p>
             )}
             {doc && (
               <>
                 <div className="docs-doc-title">
-                  <p className="eyebrow">Documentation</p>
+                  <p className="eyebrow">{t("content.eyebrow")}</p>
                   <h2>{doc.title || selectedSlug}</h2>
                 </div>
 
+                {fallbackNotice && (
+                  <div className="banner banner-warn docs-fallback-notice" role="status">
+                    {t("fallbackNotice.before", { language: fallbackLanguage })}{" "}
+                    <Link to="/translate">{t("fallbackNotice.link")}</Link>
+                    {t("fallbackNotice.after")}
+                  </div>
+                )}
+
                 {showDisclaimer && (
                   <div className="banner banner-warn ai-disclaimer" role="note">
-                    {AI_DISCLAIMER}
+                    <strong>{t("aiDisclaimer.label")}</strong> {t("aiDisclaimer.body")}
                   </div>
                 )}
 
                 {toc.length > 0 && (
-                  <nav className="docs-toc" aria-label="On this page">
-                    <h3>On this page</h3>
+                  <nav className="docs-toc" aria-label={t("toc.label")}>
+                    <h3>{t("toc.title")}</h3>
                     <ul>
                       {toc.map((item) => (
                         <li key={item.id} className={`toc-level-${item.level}`}>
@@ -394,7 +539,7 @@ export default function DocsPage() {
                 <div className="markdown-body">
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}
-                    components={MARKDOWN_COMPONENTS}
+                    components={markdownComponents}
                   >
                     {markdown}
                   </ReactMarkdown>

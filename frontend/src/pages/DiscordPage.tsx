@@ -1,8 +1,11 @@
+import { useTranslation } from "react-i18next";
+
 import { SettingsGroup } from "../components/SettingsGroup";
 import { useSettingsData } from "../hooks/useSettingsData";
 import { envSeededFrom, groupEntries } from "../utils/settings";
 
 export default function DiscordPage() {
+  const { t } = useTranslation("settings");
   const { data, loading, error, reload } = useSettingsData();
   const entries = [...groupEntries(data, "discord"), ...groupEntries(data, "roles")];
   const envSeeded = envSeededFrom(data);
@@ -11,48 +14,46 @@ export default function DiscordPage() {
     <div className="page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Discord</p>
-          <h1>Discord connection & roles</h1>
-          <p className="muted">
-            Bot token, guild, channels and roles. Changes that affect the Discord gateway are
-            applied when the bot restarts.
-          </p>
+          <p className="eyebrow">{t("pages.discord.eyebrow")}</p>
+          <h1>{t("pages.discord.title")}</h1>
+          <p className="muted">{t("pages.discord.description")}</p>
         </div>
       </div>
 
       <div className="card info-card">
-        <h2>Permissions & intents checklist</h2>
+        <h2>{t("pages.discord.checklistTitle")}</h2>
         <ul className="checklist">
           <li>
-            <strong>Server Members Intent</strong> — enable under Discord Developer Portal → Bot →
-            Privileged Gateway Intents (required for joins, role swaps and blocklist checks).
+            <strong>{t("pages.discord.checklist.membersIntent.label")}</strong> —{" "}
+            {t("pages.discord.checklist.membersIntent.detail")}
           </li>
           <li>
-            <strong>Manage Roles</strong> — required to assign onboarding/member roles and swap
-            them after onboarding.
+            <strong>{t("pages.discord.checklist.manageRoles.label")}</strong> —{" "}
+            {t("pages.discord.checklist.manageRoles.detail")}
           </li>
           <li>
-            <strong>Kick Members</strong> — required for <code>/kick</code>.
+            <strong>{t("pages.discord.checklist.kickMembers.label")}</strong> —{" "}
+            {t("pages.discord.checklist.kickMembers.detail", { command: "/kick" })}
           </li>
           <li>
-            <strong>View Channels + Send Messages</strong> — needed in the invites and admin
-            channels.
+            <strong>{t("pages.discord.checklist.viewChannels.label")}</strong> —{" "}
+            {t("pages.discord.checklist.viewChannels.detail")}
           </li>
-          <li>Keep the bot role above the onboarding and member roles in the role hierarchy.</li>
+          <li>{t("pages.discord.keepRoleHierarchy")}</li>
         </ul>
       </div>
 
       {loading && !data && (
         <div className="card loading-card">
           <div className="spinner" aria-hidden="true" />
-          <span>Loading Discord settings…</span>
+          <span>{t("pages.discord.loading")}</span>
         </div>
       )}
       {error && (
         <div className="banner banner-error" role="alert">
           <span>{error}</span>
           <button type="button" className="btn btn-secondary btn-small" onClick={() => void reload()}>
-            Retry
+            {t("actions.retry")}
           </button>
         </div>
       )}
@@ -61,7 +62,7 @@ export default function DiscordPage() {
       )}
       {data && entries.length === 0 && (
         <div className="card">
-          <p className="muted">No Discord settings are available yet. Complete the setup wizard first.</p>
+          <p className="muted">{t("pages.discord.empty")}</p>
         </div>
       )}
     </div>

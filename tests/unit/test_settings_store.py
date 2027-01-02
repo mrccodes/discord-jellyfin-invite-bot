@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+import usherr.i18n as i18n_module
+import usherr.settings_store as settings_store_module
 from usherr.config import ConfigError, load_bootstrap_settings
 from usherr.secrets import SecretKeyError, SecretStore
 from usherr.settings_store import (
@@ -584,3 +586,162 @@ def test_load_bootstrap_settings_defaults_and_validation(tmp_path: Path) -> None
     with pytest.raises(ConfigError) as exc_info:
         load_bootstrap_settings({"WEB_UI_PORT": "70000"})
     assert "WEB_UI_PORT must be an integer between 1 and 65535" in str(exc_info.value)
+
+
+async def test_locale_settings_defaults_and_metadata(
+    repository: Repository, base_env: dict[str, str]
+) -> None:
+    store, settings = await _store(repository, base_env)
+    assert settings.default_locale == "en"
+    assert settings.discord_locale == "en"
+    assert SETTING_KEYS["webui.default_locale"] == ("str", "en", "webui")
+    assert SETTING_KEYS["discord.locale"] == ("str", "en", "discord")
+    for key in ("webui.default_locale", "discord.locale"):
+        meta = SETTING_META[key]
+        assert meta["label"]
+        assert "independent" in meta["help"].lower()
+    grouped = await store.grouped_view()
+    entries = {entry["key"]: entry for group in grouped.values() for entry in group}
+    assert entries["webui.default_locale"]["value"] == "en"
+    assert entries["discord.locale"]["value"] == "en"
+    assert any(entry["key"] == "webui.default_locale" for entry in grouped["webui"])
+    assert any(entry["key"] == "discord.locale" for entry in grouped["discord"])
+
+
+async def test_locale_settings_validation_rejects_unknown_tags(
+    repository: Repository, base_env: dict[str, str]
+) -> None:
+    store, _ = await _store(repository, base_env)
+    for key in ("webui.default_locale", "discord.locale"):
+        with pytest.raises(ConfigError) as exc_info:
+            await store.set_value(key, "fr-FR")
+        message = "\n".join(exc_info.value.errors)
+        assert key in message
+        assert "en" in message
+        assert await repository.get_setting(key) is None
+    assert await store.validate_current() == []
+
+
+async def test_locale_settings_accept_shipped_tags_and_localize_errors(
+    repository: Repository,
+    base_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings_store_module, "available_locales", lambda: ["de-DE", "en"])
+    monkeypatch.setattr(
+        i18n_module,
+        "_CATALOGS",
+        {
+            "en": {
+                "api": {
+                    "validation": {
+                        "locale": "setting '{{setting}}' must be one of: {{locales}}",
+                    }
+                }
+            },
+            "de-DE": {
+                "api": {
+                    "validation": {
+                        "locale": ("Einstellung '{{setting}}' muss eines von: {{locales}} sein"),
+                    }
+                }
+            },
+        },
+    )
+    store, settings = await _store(repository, base_env)
+    updated = await store.set_value("webui.default_locale", "de-DE")
+    assert updated.default_locale == "de-DE"
+    assert updated.discord_locale == "en"
+    assert await repository.get_setting("discord.locale") is None
+
+    updated = await store.set_value("discord.locale", "de-DE")
+    assert updated.discord_locale == "de-DE"
+
+    localized = settings_store_module._validate_typed("webui.default_locale", "fr", locale="de-DE")
+    assert localized == ["Einstellung 'webui.default_locale' muss eines von: de-DE, en sein"]
+    english = settings_store_module._validate_typed("discord.locale", "fr")
+    assert english == ["setting 'discord.locale' must be one of: de-DE, en"]
+    assert settings_store_module._validate_typed("webui.default_locale", "en") == []
+    assert settings_store_module._validate_typed("discord.locale", "de-DE") == []
+
+
+async def test_localized_setting_metadata_and_validation_errors(
+    repository: Repository,
+    base_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    synth = "qaa-QZ"
+    monkeypatch.setattr(
+        i18n_module,
+        "_CATALOGS",
+        {
+            "en": {"api": {}},
+            synth: {
+                "api": {
+                    "settings": {
+                        "discord": {
+                            "token": {
+                                "help": "QAA-TOKEN-HELP",
+                                "label": "QAA-TOKEN-LABEL",
+                            }
+                        }
+                    },
+                    "validation": {
+                        "requiredMissing": "QAA-MISSING '{{setting}}'{{env}}",
+                        "url": "QAA-URL '{{setting}}'{{env}}",
+                    },
+                }
+            },
+        },
+    )
+    store, _ = await _store(repository, base_env)
+    grouped = await store.grouped_view(locale=synth)
+    entries = {entry["key"]: entry for group in grouped.values() for entry in group}
+    assert entries["discord.token"]["label"] == "QAA-TOKEN-LABEL"
+    assert entries["discord.token"]["help"] == "QAA-TOKEN-HELP"
+    # Keys without a catalog entry fall back to the English SETTING_META text.
+    assert entries["webui.port"]["label"] == "Web UI Port"
+    assert entries["webui.port"]["help"] == "Bootstrap port for the Web UI (WEB_UI_PORT)."
+
+    english = await store.grouped_view()
+    english_entries = {entry["key"]: entry for group in english.values() for entry in group}
+    assert english_entries["discord.token"]["label"] == "Discord Bot Token"
+    assert (
+        english_entries["discord.token"]["help"] == "Bot token from the Discord Developer Portal."
+    )
+
+    with pytest.raises(ConfigError) as exc_info:
+        await store.set_values({"wizarr.url": "ftp://bad"}, locale=synth)
+    assert exc_info.value.errors == ["QAA-URL 'wizarr.url' (WIZARR_URL)"]
+    with pytest.raises(ConfigError) as exc_info:
+        await store.set_values({"discord.token": ""}, locale=synth)
+    assert exc_info.value.errors == ["QAA-MISSING 'discord.token' (DISCORD_TOKEN)"]
+
+
+async def test_locale_settings_are_independent(
+    repository: Repository,
+    base_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings_store_module, "available_locales", lambda: ["de-DE", "en"])
+    store, settings = await _store(repository, base_env)
+    assert settings.default_locale == "en"
+    assert settings.discord_locale == "en"
+
+    updated = await store.set_value("webui.default_locale", "de-DE")
+    assert updated.default_locale == "de-DE"
+    assert updated.discord_locale == "en"
+    assert "discord.locale" not in await repository.get_settings_map()
+
+    updated = await store.set_value("discord.locale", "de-DE")
+    assert updated.default_locale == "de-DE"
+    assert updated.discord_locale == "de-DE"
+
+    updated = await store.set_value("webui.default_locale", "en")
+    assert updated.default_locale == "en"
+    assert updated.discord_locale == "de-DE"
+
+    store2 = ConfigStore(repository, SecretStore(), env=base_env)
+    reloaded = await store2.initialize()
+    assert reloaded.default_locale == "en"
+    assert reloaded.discord_locale == "de-DE"

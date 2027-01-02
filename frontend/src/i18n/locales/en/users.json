@@ -1,0 +1,127 @@
+{
+  "actions": {
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "disable": "Disable",
+    "edit": "Edit",
+    "enable": "Enable",
+    "retry": "Retry",
+    "saveChanges": "Save changes",
+    "saving": "Saving…"
+  },
+  "add": {
+    "adding": "Adding…",
+    "description": "Restricted users never have administrator access. Pick a preset or tick individual permissions.",
+    "heading": "Add user",
+    "permissionPresets": "Permission presets",
+    "submit": "Add user",
+    "usernameHelp": "2–32 characters: letters, digits, \".\", \"_\" or \"-\"."
+  },
+  "confirm": {
+    "deleteUser": "Delete user \"{{username}}\"? This cannot be undone."
+  },
+  "edit": {
+    "adminAllPermissions": "Administrators have every permission.",
+    "disabledCannotSignIn": "Disabled users cannot sign in.",
+    "lastAdminDisabled": "The last active admin cannot be disabled.",
+    "newPasswordLabel": "New password (optional)",
+    "passwordHelp": "At least 12 characters.",
+    "title": "Edit {{username}}"
+  },
+  "fields": {
+    "password": "Password",
+    "username": "Username"
+  },
+  "lastLogin": {
+    "never": "Never"
+  },
+  "list": {
+    "actionsFor": "Actions for {{username}}",
+    "allPermissions": "All permissions",
+    "caption": "Web UI user accounts",
+    "columns": {
+      "actions": "Actions",
+      "lastLogin": "Last login",
+      "permissions": "Permissions",
+      "role": "Role",
+      "status": "Status",
+      "username": "Username"
+    },
+    "empty": "No Web UI users found.",
+    "heading": "Accounts",
+    "loading": "Loading users…",
+    "menuTitles": {
+      "cannotDeleteLastAdmin": "Cannot delete the last active admin",
+      "cannotDisableLastAdmin": "Cannot disable the last active admin",
+      "closeEditor": "Close the editor first"
+    },
+    "none": "None",
+    "role": {
+      "admin": "Admin",
+      "restricted": "Restricted"
+    },
+    "status": {
+      "disabled": "Disabled",
+      "enabled": "Enabled"
+    }
+  },
+  "page": {
+    "description": "Create Web UI accounts and choose exactly what each restricted user can see or change. Administrators always have every permission.",
+    "eyebrow": "Access control",
+    "title": "Users"
+  },
+  "permissions": {
+    "security": {
+      "manage": {
+        "description": "Apply encryption to stored secrets.",
+        "label": "Manage security"
+      },
+      "reveal": {
+        "description": "Reveal secret values and export configuration with secrets.",
+        "label": "Reveal secrets"
+      }
+    },
+    "settings": {
+      "read": {
+        "description": "Read settings, status, logs and connection results.",
+        "label": "View settings"
+      },
+      "write": {
+        "description": "Change settings and run connection tests.",
+        "label": "Edit settings"
+      }
+    },
+    "setup": {
+      "manage": {
+        "description": "Use the setup wizard and restart the bot.",
+        "label": "Manage setup"
+      }
+    },
+    "users": {
+      "manage": {
+        "description": "Create, edit and delete Web UI users.",
+        "label": "Manage users"
+      }
+    },
+    "webhooks": {
+      "read": {
+        "description": "Read webhooks and delivery history.",
+        "label": "View webhooks"
+      },
+      "write": {
+        "description": "Create, edit, delete, test and retry webhooks.",
+        "label": "Manage webhooks"
+      }
+    }
+  },
+  "presets": {
+    "custom": "Custom",
+    "operator": "Operator",
+    "readOnly": "Read-only"
+  },
+  "validation": {
+    "newPasswordMinLength": "New password must be at least 12 characters long.",
+    "passwordMinLength": "Password must be at least 12 characters long.",
+    "usernameRequired": "Enter a username."
+  }
+}

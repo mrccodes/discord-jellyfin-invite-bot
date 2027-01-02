@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { JobActionButton } from "../components/JobActionButton";
 import { SettingsGroup } from "../components/SettingsGroup";
@@ -6,32 +7,32 @@ import { useSettingsData } from "../hooks/useSettingsData";
 import { envSeededFrom, groupEntries } from "../utils/settings";
 
 const TABS = [
-  { id: "wizarr", label: "Wizarr", testKind: "test_wizarr" },
-  { id: "jellyfin", label: "Jellyfin", testKind: "test_jellyfin" },
-  { id: "seerr", label: "Seerr", testKind: "test_seerr" },
-  { id: "questorr", label: "Questorr", testKind: "test_questorr" },
-];
+  { id: "wizarr", labelKey: "pages.mediaStack.tabs.wizarr", testKind: "test_wizarr" },
+  { id: "jellyfin", labelKey: "pages.mediaStack.tabs.jellyfin", testKind: "test_jellyfin" },
+  { id: "seerr", labelKey: "pages.mediaStack.tabs.seerr", testKind: "test_seerr" },
+  { id: "questorr", labelKey: "pages.mediaStack.tabs.questorr", testKind: "test_questorr" },
+] as const;
 
 export default function MediaStackPage() {
+  const { t } = useTranslation("settings");
   const { data, loading, error, reload } = useSettingsData();
   const [activeTab, setActiveTab] = useState("wizarr");
   const envSeeded = envSeededFrom(data);
   const entries = groupEntries(data, activeTab);
   const currentTab = TABS.find((tab) => tab.id === activeTab) || TABS[0];
+  const currentLabel = t(currentTab.labelKey);
 
   return (
     <div className="page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Media stack</p>
-          <h1>Media services</h1>
-          <p className="muted">
-            Configure Wizarr, Jellyfin, Seerr and Questorr. Connection tests run as background jobs.
-          </p>
+          <p className="eyebrow">{t("pages.mediaStack.eyebrow")}</p>
+          <h1>{t("pages.mediaStack.title")}</h1>
+          <p className="muted">{t("pages.mediaStack.description")}</p>
         </div>
       </div>
 
-      <div className="tabs" role="tablist" aria-label="Media service settings">
+      <div className="tabs" role="tablist" aria-label={t("pages.mediaStack.tabsAriaLabel")}>
         {TABS.map((tab) => (
           <button
             key={tab.id}
@@ -43,34 +44,34 @@ export default function MediaStackPage() {
             className={`tab ${activeTab === tab.id ? "tab-active" : ""}`}
             onClick={() => setActiveTab(tab.id)}
           >
-            {tab.label}
+            {t(tab.labelKey)}
           </button>
         ))}
       </div>
 
       <div className="card test-row" id={`panel-${activeTab}`} role="tabpanel" aria-labelledby={`tab-${activeTab}`}>
         <div>
-          <h2>{currentTab.label} connection</h2>
-          <p className="muted">Save the URL and API key first, then run a non-blocking connection test.</p>
+          <h2>{t("pages.mediaStack.connectionTitle", { service: currentLabel })}</h2>
+          <p className="muted">{t("pages.mediaStack.connectionHint")}</p>
         </div>
         <JobActionButton
           kind={currentTab.testKind}
-          label={`Test ${currentTab.label} connection`}
-          successMessage={`${currentTab.label} connection succeeded.`}
+          label={t("pages.mediaStack.testConnection", { service: currentLabel })}
+          successMessage={t("pages.mediaStack.connectionSucceeded", { service: currentLabel })}
         />
       </div>
 
       {loading && !data && (
         <div className="card loading-card">
           <div className="spinner" aria-hidden="true" />
-          <span>Loading media stack settings…</span>
+          <span>{t("pages.mediaStack.loading")}</span>
         </div>
       )}
       {error && (
         <div className="banner banner-error" role="alert">
           <span>{error}</span>
           <button type="button" className="btn btn-secondary btn-small" onClick={() => void reload()}>
-            Retry
+            {t("actions.retry")}
           </button>
         </div>
       )}
@@ -84,7 +85,7 @@ export default function MediaStackPage() {
       )}
       {data && entries.length === 0 && (
         <div className="card">
-          <p className="muted">No {currentTab.label} settings are available yet.</p>
+          <p className="muted">{t("pages.mediaStack.empty", { service: currentLabel })}</p>
         </div>
       )}
     </div>

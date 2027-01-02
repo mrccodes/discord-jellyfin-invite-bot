@@ -1,0 +1,321 @@
+{
+  "actions": {
+    "refreshStatus": "Refresh status",
+    "retry": "Retry",
+    "save": "Save",
+    "saveAllChanges": "Save all changes",
+    "saveAllChangesWithCount": "Save all changes ({{n}})",
+    "saving": "Saving…",
+    "savingChanges": "Saving changes…"
+  },
+  "aria": {
+    "required": "required"
+  },
+  "badges": {
+    "configured": "Configured",
+    "encrypted": "Encrypted",
+    "encryptionEnabled": "Encryption enabled",
+    "encryptionKeySetNotApplied": "Encryption key set · not applied",
+    "encryptionOff": "Encryption off",
+    "readOnly": "Read-only"
+  },
+  "chips": {
+    "selectedIds": "Selected IDs for {{label}}"
+  },
+  "fields": {
+    "discord": {
+      "admin_channel_id": {
+        "help": "Channel for admin notifications.",
+        "label": "Admin Channel ID"
+      },
+      "guild_id": {
+        "help": "Discord server ID to operate in.",
+        "label": "Guild ID"
+      },
+      "invites_channel_id": {
+        "help": "Channel where self-serve /invite is allowed.",
+        "label": "Invites Channel ID"
+      },
+      "locale": {
+        "help": "Default language for Discord bot replies, direct messages and admin notices (e.g. en, de-DE). Independent of the Web UI language.",
+        "label": "Discord Bot Language"
+      },
+      "member_role_id": {
+        "help": "Role granted after onboarding completes.",
+        "label": "Member Role"
+      },
+      "onboarding_role_id": {
+        "help": "Role given on join while onboarding.",
+        "label": "Onboarding Role"
+      },
+      "token": {
+        "help": "Bot token from the Discord Developer Portal.",
+        "label": "Discord Bot Token"
+      }
+    },
+    "jellyfin": {
+      "api_key": {
+        "help": "Jellyfin admin API key.",
+        "label": "Jellyfin API Key"
+      },
+      "url": {
+        "help": "Internal Jellyfin base URL.",
+        "label": "Jellyfin URL"
+      }
+    },
+    "legacy": {
+      "hide_channels_after_onboarding": {
+        "help": "Deprecated compatibility setting for channel overwrites.",
+        "label": "Legacy Channel Hiding"
+      }
+    },
+    "lifecycle": {
+      "guestpass_expiry_action": {
+        "help": "disable or delete.",
+        "label": "Guestpass Expiry Action"
+      },
+      "kick_delete_seerr": {
+        "help": "Delete Seerr user on /kick.",
+        "label": "Kick Deletes Seerr User"
+      },
+      "max_duration_days": {
+        "help": "Upper bound for suspend/guestpass durations.",
+        "label": "Max Duration (days)"
+      },
+      "poll_interval": {
+        "help": "Seconds between polls and maintenance sweeps.",
+        "label": "Poll Interval (seconds)"
+      }
+    },
+    "onboarding": {
+      "auto_invite": {
+        "help": "Automatically DM invites to new members.",
+        "label": "Auto-invite New Members"
+      },
+      "self_serve": {
+        "help": "Allow members to run /invite themselves.",
+        "label": "Self-serve Invites"
+      }
+    },
+    "questorr": {
+      "password": {
+        "help": "Questorr dashboard admin password.",
+        "label": "Questorr Password"
+      },
+      "url": {
+        "help": "Internal Questorr dashboard URL.",
+        "label": "Questorr URL"
+      },
+      "username": {
+        "help": "Questorr dashboard admin username.",
+        "label": "Questorr Username"
+      }
+    },
+    "roles": {
+      "allowed_role_ids": {
+        "help": "Roles allowed to use self-serve /invite.",
+        "label": "Allowed Role IDs"
+      },
+      "watch_role_ids": {
+        "help": "Roles whose removal fires member.role_lost.",
+        "label": "Watched Role IDs"
+      }
+    },
+    "security": {
+      "encryption_key": {
+        "help": "Bootstrap USHERR_ENCRYPTION_KEY (never stored in DB).",
+        "label": "Encryption Key"
+      }
+    },
+    "seerr": {
+      "api_key": {
+        "help": "Seerr admin API key.",
+        "label": "Seerr API Key"
+      },
+      "url": {
+        "help": "Internal Seerr base URL.",
+        "label": "Seerr URL"
+      }
+    },
+    "webui": {
+      "default_locale": {
+        "help": "Default language for Web UI API text such as setting labels, setup checks and error messages (e.g. en, de-DE). The dashboard language selector overrides it; independent of the Discord bot language.",
+        "label": "Default Web UI Language"
+      },
+      "port": {
+        "help": "Bootstrap port for the Web UI (WEB_UI_PORT).",
+        "label": "Web UI Port"
+      }
+    },
+    "wizarr": {
+      "allow_downloads": {
+        "help": "Let invited users download media.",
+        "label": "Allow Downloads"
+      },
+      "allow_live_tv": {
+        "help": "Let invited users access Live TV.",
+        "label": "Allow Live TV"
+      },
+      "api_key": {
+        "help": "Wizarr API key.",
+        "label": "Wizarr API Key"
+      },
+      "duration": {
+        "help": "Account duration: unlimited or days.",
+        "label": "Wizarr Duration"
+      },
+      "expires_days": {
+        "help": "1, 7, 30 or null/unlimited.",
+        "label": "Invite Link Expiry (days)"
+      },
+      "library_ids": {
+        "help": "Optional library IDs to attach.",
+        "label": "Wizarr Library IDs"
+      },
+      "public_url": {
+        "help": "Public base URL used in invite links.",
+        "label": "Wizarr Public URL"
+      },
+      "server_ids": {
+        "help": "Media server IDs to attach to invitations.",
+        "label": "Wizarr Server IDs"
+      },
+      "url": {
+        "help": "Internal Wizarr base URL.",
+        "label": "Wizarr URL"
+      }
+    }
+  },
+  "links": {
+    "advanced": "Advanced",
+    "advancedLogs": "Advanced → Logs",
+    "myAccount": "My account",
+    "setup": "Setup",
+    "signOut": "Sign out",
+    "users": "Users"
+  },
+  "pages": {
+    "discord": {
+      "checklist": {
+        "kickMembers": {
+          "detail": "required for {{command}}.",
+          "label": "Kick Members"
+        },
+        "manageRoles": {
+          "detail": "required to assign onboarding/member roles and swap them after onboarding.",
+          "label": "Manage Roles"
+        },
+        "membersIntent": {
+          "detail": "enable under Discord Developer Portal → Bot → Privileged Gateway Intents (required for joins, role swaps and blocklist checks).",
+          "label": "Server Members Intent"
+        },
+        "viewChannels": {
+          "detail": "needed in the invites and admin channels.",
+          "label": "View Channels + Send Messages"
+        }
+      },
+      "checklistTitle": "Permissions & intents checklist",
+      "description": "Bot token, guild, channels and roles. Changes that affect the Discord gateway are applied when the bot restarts.",
+      "empty": "No Discord settings are available yet. Complete the setup wizard first.",
+      "eyebrow": "Discord",
+      "keepRoleHierarchy": "Keep the bot role above the onboarding and member roles in the role hierarchy.",
+      "loading": "Loading Discord settings…",
+      "title": "Discord connection & roles"
+    },
+    "lifecycle": {
+      "activeGuestPasses": "Active guest passes",
+      "activeSuspensions": "Active suspensions",
+      "blocklistHelp": {
+        "afterCommand": "in Discord. New users are onboarded with a role swap instead of channel overwrites; legacy channel hiding stays available under",
+        "beforeCommand": "Individual blocklist entries can be reviewed on the Dashboard and removed with"
+      },
+      "blocklistTitle": "Blocklist overview",
+      "blocklistedUsers": "Blocklisted users",
+      "description": "Role swap, auto-invite, self-serve rules, watched roles, suspension/guestpass limits and kick behavior.",
+      "empty": "No lifecycle settings are available yet.",
+      "eyebrow": "Onboarding & lifecycle",
+      "loading": "Loading lifecycle settings…",
+      "title": "Onboarding rules & lifecycle"
+    },
+    "mediaStack": {
+      "connectionHint": "Save the URL and API key first, then run a non-blocking connection test.",
+      "connectionSucceeded": "{{service}} connection succeeded.",
+      "connectionTitle": "{{service}} connection",
+      "description": "Configure Wizarr, Jellyfin, Seerr and Questorr. Connection tests run as background jobs.",
+      "empty": "No {{service}} settings are available yet.",
+      "eyebrow": "Media stack",
+      "loading": "Loading media stack settings…",
+      "tabs": {
+        "jellyfin": "Jellyfin",
+        "questorr": "Questorr",
+        "seerr": "Seerr",
+        "wizarr": "Wizarr"
+      },
+      "tabsAriaLabel": "Media service settings",
+      "testConnection": "Test {{service}} connection",
+      "title": "Media services"
+    },
+    "security": {
+      "applyEncryption": "Apply encryption to stored secrets",
+      "applyEncryptionSuccess": "Stored secrets are now encrypted.",
+      "dataPermissionsDescription": "All state, settings, webhooks and the SQLite database live under {{dataDir}} (default {{defaultDir}}). The container runs as UID/GID {{uid}} by default; make sure the host directory is owned by that user.",
+      "dataPermissionsHelp": "If you changed {{composeUser}} in Compose, use that UID/GID instead. The Web UI listens on port {{port}} by default ({{envVar}}).",
+      "dataPermissionsTitle": "Data directory permissions",
+      "description": "Protect secrets at rest, review Web UI access, and make sure the data directory is persisted and writable.",
+      "empty": "No Web UI settings are available yet.",
+      "encryptedSecrets": "Encrypted secrets: {{value}}",
+      "encryptionEnabledDetail": "Sensitive settings are encrypted with AES-256-GCM using your operator-supplied key.",
+      "encryptionHeading": "Encryption at rest",
+      "encryptionHelpAfterLink": "to generate a candidate key, paste it into {{file}}, then restart the container before applying encryption.",
+      "encryptionHelpPrefix": "usherr never ships or generates a default key. Use the setup wizard on",
+      "encryptionOffDetail": "Secrets are stored in plaintext until you add a 32-character key to {{file}} as {{variable}} and restart the container.",
+      "encryptionOffTitle": "Encryption is off.",
+      "eyebrow": "Security",
+      "keyConfigured": "Key configured: {{value}}",
+      "loading": "Loading security settings…",
+      "plaintextSecrets": "Plaintext secrets: {{value}}",
+      "revealAuditPrefix": "Revealing a secret returns its plaintext once and writes an audit line to the server logs (see",
+      "title": "Encryption, access & data",
+      "usersSessionsDetail": "Every Web UI account signs in with its own username and password. Sessions are stored on the server with a 30-day sliding expiry and there is no idle timeout, so a long setup or overnight browser tab will not log you out. Use {{action}} in the sidebar to end a session immediately.",
+      "usersSessionsHelpAfterUsers": "Any signed-in user can change their own password on",
+      "usersSessionsHelpPrefix": "Administrators manage accounts, permission checkboxes and presets on",
+      "usersSessionsHelpSuffix": "; changing it revokes your other sessions.",
+      "usersSessionsTitle": "Web UI users and sessions",
+      "webUiSettingsTitle": "Web UI settings"
+    }
+  },
+  "placeholder": {
+    "commaSeparatedIds": "Comma-separated IDs, e.g. 111, 222",
+    "notConfigured": "Not configured"
+  },
+  "reveal": {
+    "hide": "Hide",
+    "reveal": "Reveal",
+    "revealedValue": "Revealed value (shown once here):"
+  },
+  "source": {
+    "default": "Default",
+    "fromEnvironment": "From environment",
+    "importedFromEnvironment": "Imported from environment",
+    "savedInUi": "Saved in UI"
+  },
+  "switch": {
+    "disabled": "Disabled",
+    "enabled": "Enabled"
+  },
+  "toast": {
+    "fieldSaved": "{{label}} saved.",
+    "fixValidationErrors": "Fix validation errors before saving.",
+    "settingsSaved": "Settings saved."
+  },
+  "validation": {
+    "httpUrl": "{{label}} must be an http(s) URL.",
+    "integer": "{{label}} must be an integer.",
+    "numericIdList": "{{label}} must be a comma-separated list of numeric IDs.",
+    "required": "{{label}} is required."
+  },
+  "values": {
+    "no": "No",
+    "yes": "Yes"
+  }
+}

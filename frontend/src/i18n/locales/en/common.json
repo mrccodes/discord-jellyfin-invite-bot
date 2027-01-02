@@ -1,0 +1,137 @@
+{
+  "account": {
+    "authenticationDocs": "Authentication & users",
+    "description": "Change your own Web UI password. Changing it keeps this session signed in and signs out your other sessions.",
+    "docsBodyAfter": "for details.",
+    "docsBodyBetween": ". See",
+    "docsBodyPrefix": "Administrators manage other accounts on",
+    "eyebrow": "Account",
+    "sessionsBodyAfter": "in the sidebar to revoke this session immediately.",
+    "sessionsBodyBefore": "Sessions use a 30-day sliding cookie with no idle timeout. Use",
+    "sessionsTitle": "Access and sessions",
+    "title": "My account"
+  },
+  "actions": {
+    "retry": "Retry",
+    "signOut": "Sign out"
+  },
+  "app": {
+    "connecting": "Connecting to usherr…",
+    "help": "Your configuration and setup progress are stored on the server. Retrying is safe — the client also automatically retries transient network errors.",
+    "retryConnection": "Retry connection",
+    "unreachableDetail": "The Web UI server did not respond.",
+    "unreachableTitle": "Could not reach usherr"
+  },
+  "bootstrap": {
+    "confirmPassword": "Confirm password",
+    "description": "This usherr instance has no Web UI users yet. Create the first administrator account to continue. You will be signed in automatically.",
+    "errorMismatch": "The passwords do not match.",
+    "errorPasswordLength": "Password must be at least 12 characters long.",
+    "errorUsername": "Enter a username for the admin account.",
+    "password": "Password",
+    "passwordHelp": "At least 12 characters.",
+    "submit": "Create admin account",
+    "submitting": "Creating account…",
+    "title": "Create admin account",
+    "username": "Username",
+    "usernameHelp": "2–32 characters: letters, digits, \".\", \"_\" or \"-\"."
+  },
+  "brand": {
+    "tagline": "Media access, in order."
+  },
+  "changePassword": {
+    "button": "Change password",
+    "confirmPassword": "Confirm new password",
+    "confirmPasswordHelp": "Type the new password again to confirm it.",
+    "currentPassword": "Current password",
+    "currentPasswordHelp": "Enter the password you currently sign in with.",
+    "description": "Changing your password keeps this session signed in and revokes your other sessions.",
+    "errorCurrentRequired": "Enter your current password.",
+    "errorLength": "New password must be at least 12 characters long.",
+    "errorMismatch": "The new passwords do not match.",
+    "newPassword": "New password",
+    "newPasswordHelp": "At least 12 characters.",
+    "success": "Password updated. Other sessions were signed out.",
+    "title": "Change your password",
+    "updating": "Updating…"
+  },
+  "document": {
+    "title": "usherr — Setup & Web UI"
+  },
+  "errors": {
+    "httpStatus": "Request failed with HTTP {{status}}",
+    "network": "Could not reach the usherr server. Retrying may help — your session and setup progress are preserved.",
+    "networkRequestFailed": "Network request failed",
+    "unexpected": "Something went wrong. Please try again."
+  },
+  "format": {
+    "no": "No",
+    "yes": "Yes"
+  },
+  "job": {
+    "action": {
+      "completed": "{{label}} completed.",
+      "running": "{{label}}…",
+      "statusWithProgress": "{{status}} · {{progress}}%",
+      "working": "working"
+    },
+    "failed": "Job {{kind}} failed"
+  },
+  "languageSelector": {
+    "changed": "Language changed to {{language}}",
+    "label": "Language"
+  },
+  "login": {
+    "description": "Sign in to manage usherr. Sessions last 30 days and slide forward while you use the UI — there is no idle timeout.",
+    "errorRequired": "Enter your username and password.",
+    "password": "Password",
+    "submit": "Sign in",
+    "submitting": "Signing in…",
+    "title": "Sign in",
+    "username": "Username"
+  },
+  "nav": {
+    "advanced": "Advanced",
+    "configuration": "Configuration",
+    "dashboard": "Dashboard",
+    "discord": "Discord",
+    "documentation": "Documentation",
+    "lifecycle": "Onboarding & Lifecycle",
+    "mainLabel": "Main navigation",
+    "mediaStack": "Media Stack",
+    "menu": "Menu",
+    "myAccount": "My account",
+    "security": "Security",
+    "settings": "Settings",
+    "setup": "Setup",
+    "signedInAs": "Signed in as",
+    "skipToContent": "Skip to content",
+    "toggleNavigation": "Toggle navigation",
+    "translate": "Translate",
+    "users": "Users",
+    "webhooks": "Webhooks"
+  },
+  "session": {
+    "loadFailed": "Could not load session."
+  },
+  "status": {
+    "botOffline": "Bot offline",
+    "botRunning": "Bot running",
+    "botState": "Bot: {{state}}",
+    "encryptionEnabled": "Encryption enabled",
+    "encryptionKeySet": "Encryption key set",
+    "encryptionOff": "Encryption off",
+    "encryptionOn": "Encryption on",
+    "encryptionUnknown": "Encryption unknown",
+    "setupComplete": "Setup complete",
+    "setupNeeded": "Setup needed"
+  },
+  "theme": {
+    "dark": "Dark",
+    "light": "Light",
+    "toggle": "Toggle color theme"
+  },
+  "toast": {
+    "dismiss": "Dismiss notification"
+  }
+}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import json
 from datetime import timedelta
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from typing import Any
 import pytest
 
 from tests.conftest import FakeClock, FakeNotifier
+from usherr import i18n
 from usherr.clients.http import ApiError
 from usherr.clients.webhooks import DeliveryResponse, HookSpec
 from usherr.config import Settings
@@ -34,6 +36,143 @@ def make_target(**overrides: Any) -> TargetUser:
     }
     values.update(overrides)
     return TargetUser(**values)
+
+
+# Synthetic test-only locales/catalogs. These are never shipped and exist only to
+# prove locale selection (stored users.locale -> discord.locale -> en). Marker
+# values are deliberately non-German pseudo-translations.
+SYNTH_A = "xx-AA"
+SYNTH_B = "yy-BB"
+PREFIX_A = "XA"
+PREFIX_B = "XB"
+
+
+def _marker(prefix: str, template: str) -> str:
+    return f"[{prefix}] {template}"
+
+
+def synthetic_bot(prefix: str) -> dict[str, Any]:
+    return {
+        "bot": {
+            "access": {
+                "admin": {
+                    "guestpass": _marker(
+                        prefix,
+                        "gp <@{{uid}}> ({{username}}) {{expires_at}} {{duration}} {{action}}",
+                    ),
+                    "guestpass_failed": _marker(prefix, "gp failed <@{{uid}}>: {{error}}"),
+                    "guestpass_expired_deleted": _marker(prefix, "admin gp deleted <@{{uid}}>"),
+                    "guestpass_expired_disabled": _marker(prefix, "admin gp disabled <@{{uid}}>"),
+                    "guestpass_reason": _marker(
+                        prefix,
+                        "gp <@{{uid}}> ({{username}}) {{expires_at}} "
+                        "{{duration}} {{action}} {{reason}}",
+                    ),
+                    "kick_report": _marker(prefix, "report {{report}}"),
+                    "reconcile_check_failed": _marker(
+                        prefix, "reconcile check <@{{uid}}>: {{error}}"
+                    ),
+                    "reconcile_update_failed": _marker(
+                        prefix, "reconcile update <@{{uid}}>: {{error}}"
+                    ),
+                    "suspended": _marker(prefix, "suspended <@{{uid}}> ({{username}})"),
+                    "suspended_reason": _marker(
+                        prefix, "suspended <@{{uid}}> ({{username}}): {{reason}}"
+                    ),
+                    "suspension_ended": _marker(prefix, "suspension ended <@{{uid}}>"),
+                    "unblocked": _marker(prefix, "unblocked <@{{uid}}> {{actor}}"),
+                    "unsuspended": _marker(prefix, "unsuspended <@{{uid}}> ({{username}})"),
+                },
+                "dm": {
+                    "guestpass_active": _marker(prefix, "gp active {{greeting}} {{expires_at}}"),
+                    "guestpass_active_reason": _marker(
+                        prefix, "gp active {{greeting}} {{expires_at}} {{reason}}"
+                    ),
+                    "guestpass_expired_disabled": _marker(prefix, "gp expired disabled"),
+                    "guestpass_expired_removed": _marker(prefix, "gp expired removed"),
+                    "restored": _marker(prefix, "restored"),
+                    "suspended": _marker(prefix, "suspended {{until}}"),
+                    "suspended_reason": _marker(prefix, "suspended {{until}} {{reason}}"),
+                },
+                "guestpass": {
+                    "granted_summary": _marker(prefix, "granted {{username}}"),
+                    "invite_sent": _marker(prefix, "invite sent {{username}} {{duration}}"),
+                    "invite_sent_summary": _marker(prefix, "invite sent {{username}}"),
+                },
+                "kick": {
+                    "preview": _marker(prefix, "kick preview"),
+                    "preview_summary": _marker(prefix, "kick preview summary"),
+                },
+                "suspend": {"summary": _marker(prefix, "suspended {{username}}")},
+                "unblock": {
+                    "done": _marker(prefix, "unblocked {{username}} done"),
+                    "summary": _marker(prefix, "unblocked {{username}}"),
+                },
+                "unsuspend": {"summary": _marker(prefix, "unsuspended {{username}}")},
+            },
+            "common": {
+                "blocklisted": _marker(prefix, "blocklisted"),
+                "jellyfin_query_failed": _marker(prefix, "jellyfin query {{error}}"),
+            },
+            "invite": {
+                "admin": {
+                    "dm_failed": _marker(prefix, "admin dm failed <@{{uid}}>"),
+                },
+                "dm": {
+                    "greeting": _marker(prefix, "hi {{greeting}}"),
+                    "guestpass_no_expiry": _marker(prefix, "gp no expiry {{duration}}"),
+                    "guestpass_with_expiry": _marker(
+                        prefix, "gp with expiry {{duration}} {{days}}"
+                    ),
+                    "instructions": _marker(prefix, "instructions"),
+                    "single_use": _marker(prefix, "single use"),
+                    "single_use_expires": _marker(prefix, "single use {{days}}"),
+                },
+                "gate_blocked": _marker(prefix, "gate blocked"),
+                "gate_blocked_summary": _marker(prefix, "gate blocked summary"),
+                "sent": {
+                    "summary": _marker(prefix, "invite sent {{username}}"),
+                    "user_facing": _marker(prefix, "invite sent user facing"),
+                },
+            },
+            "membership": {
+                "admin": {
+                    "auto_invite_failed": _marker(
+                        prefix, "admin auto invite failed <@{{uid}}> {{username}} {{error}}"
+                    ),
+                },
+            },
+            "notifications": {
+                "admin": {
+                    "swap_forbidden": _marker(prefix, "admin swap forbidden <@{{uid}}>"),
+                    "hide_channel_failed": _marker(
+                        prefix, "admin hide failed {{channel_id}} {{uid}}"
+                    ),
+                },
+            },
+            "onboarding": {
+                "admin": {
+                    "linked": _marker(prefix, "admin linked <@{{uid}}> {{actor}}"),
+                    "mapped": _marker(prefix, "admin mapped <@{{uid}}>"),
+                },
+                "dm": {"mapped": _marker(prefix, "mapped dm")},
+            },
+            "webhooks": {
+                "admin": {
+                    "gate_failed": _marker(prefix, "admin gate failed {{hook}} {{error}}"),
+                },
+            },
+        }
+    }
+
+
+def install_synthetic_locale(
+    monkeypatch: pytest.MonkeyPatch, tag: str, translations: dict[str, Any]
+) -> None:
+    """Merge a synthetic test-only locale over the real English catalogs."""
+    base = copy.deepcopy(i18n._load_catalogs())
+    base[tag] = copy.deepcopy(translations)
+    monkeypatch.setattr(i18n, "_CATALOGS", base)
 
 
 class FakeWizarr:
@@ -1609,3 +1748,88 @@ async def test_handle_invite_used_user_still_short_circuits(
     assert result.ok is True
     assert "Your invite was already used" in result.user_facing
     assert fakes.wizarr.create_calls == []
+
+
+@pytest.mark.parametrize(
+    ("stored_locale", "discord_locale", "default_locale", "expected_dm", "expected_admin"),
+    [
+        (
+            SYNTH_A,
+            SYNTH_B,
+            SYNTH_A,
+            f"[{PREFIX_A}] mapped dm",
+            f"[{PREFIX_B}] admin mapped <@123>",
+        ),
+        (
+            None,
+            SYNTH_B,
+            SYNTH_A,
+            f"[{PREFIX_B}] mapped dm",
+            f"[{PREFIX_B}] admin mapped <@123>",
+        ),
+        (
+            None,
+            "fr-FR",
+            SYNTH_A,
+            "You're all set!",
+            "Mapped <@123>",
+        ),
+    ],
+)
+async def test_provision_mapped_notice_locale_chain(
+    make_settings,
+    repository,
+    fake_notifier,
+    fake_clock,
+    fakes,
+    monkeypatch,
+    stored_locale: str | None,
+    discord_locale: str,
+    default_locale: str,
+    expected_dm: str,
+    expected_admin: str,
+) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, synthetic_bot(PREFIX_A))
+    install_synthetic_locale(monkeypatch, SYNTH_B, synthetic_bot(PREFIX_B))
+    settings = make_settings(discord_locale=discord_locale, default_locale=default_locale)
+    hooks, _ = make_webhooks(repository, fake_notifier, fake_clock)
+    service = make_onboarding(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+    inv = await _seed_pending_invite(repository, status="used", used_by="alice")
+    if stored_locale is not None:
+        await repository.set_user_locale("123", stored_locale)
+    fakes.jellyfin.users = [{"Id": "jf-1", "Name": "alice"}]
+    await service.provision(inv, "alice")
+
+    dms = [dm["text"] for dm in fake_notifier.dms if dm["discord_id"] == "123"]
+    assert dms, "mapped DM was not sent"
+    assert any(expected_dm in text for text in dms)
+    assert not any("{{" in text or "bot." in text for text in dms)
+    assert any(expected_admin in msg for msg in fake_notifier.admin_messages)
+    if stored_locale == SYNTH_A:
+        assert not any(f"[{PREFIX_B}] mapped" in text for text in dms)
+    if discord_locale == SYNTH_B:
+        assert not any(f"[{PREFIX_A}] admin" in msg for msg in fake_notifier.admin_messages)
+
+
+async def test_gate_failure_admin_notice_uses_discord_locale(
+    make_settings, repository, fake_notifier, fake_clock, fakes, monkeypatch
+) -> None:
+    install_synthetic_locale(monkeypatch, SYNTH_A, synthetic_bot(PREFIX_A))
+    install_synthetic_locale(monkeypatch, SYNTH_B, synthetic_bot(PREFIX_B))
+    settings = make_settings(discord_locale=SYNTH_B, default_locale=SYNTH_A)
+    hooks, _client = make_webhooks(
+        repository,
+        fake_notifier,
+        fake_clock,
+        hooks=[_gate_hook()],
+        responses=[DeliveryResponse(ok=False, status=500, text="", error="boom")],
+    )
+    fake_notifier.settings = settings  # type: ignore[attr-defined]
+    service = make_onboarding(settings, repository, fake_notifier, fake_clock, fakes, hooks)
+    result, _relay = await service.issue_invite(make_target(), source="command")
+    assert result.ok is False
+    assert any(
+        f"[{PREFIX_B}] admin gate failed vpn-onboard boom" in msg
+        for msg in fake_notifier.admin_messages
+    )
+    assert not any(f"[{PREFIX_A}] admin" in msg for msg in fake_notifier.admin_messages)
