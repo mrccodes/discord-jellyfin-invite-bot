@@ -15,10 +15,11 @@ from ..clients.wizarr import WizarrClient
 from ..clock import Clock
 from ..config import Settings
 from ..duration import format_duration
+from ..i18n import translate
 from ..models import DmFailed, GateBlocked, OperationResult, RelayContent, TargetUser
 from ..notifications import Notifier
 from ..state import Repository
-from . import discord_payload
+from . import discord_payload, user_locale
 from .webhooks import WebhookService
 
 log = logging.getLogger("usherr.services.onboarding")
@@ -75,33 +76,69 @@ class OnboardingService:
         *,
         guestpass_seconds: int | None = None,
         expires_days: int | None = None,
+        locale: str | None = None,
     ) -> str:
+        msg_locale = locale or self.settings.discord_locale
+        fallback_locale = self.settings.discord_locale
         expiry_days = self.settings.wizarr_expires_days if expires_days is None else expires_days
         parts: list[str] = []
         if relay is not None and relay.dm_message:
             parts.append(relay.dm_message)
         greeting = target.display_name or target.username
-        parts.append(f"Hi {greeting}! Here is your personal invite link:")
+        parts.append(
+            translate(
+                "bot.invite.dm.greeting",
+                locale=msg_locale,
+                fallback_locale=fallback_locale,
+                greeting=greeting,
+            )
+        )
         parts.append(url)
         if guestpass_seconds is not None:
-            duration_text = format_duration(timedelta(seconds=guestpass_seconds))
-            guest_sentence = (
-                f"This guest pass gives you {duration_text} of access once redeemed — "
-                "the clock starts when you redeem this link."
-            )
+            duration_text = format_duration(timedelta(seconds=guestpass_seconds), locale=msg_locale)
             if expiry_days:
-                guest_sentence += f" The link is single-use and expires in {expiry_days} day(s)."
+                parts.append(
+                    translate(
+                        "bot.invite.dm.guestpass_with_expiry",
+                        locale=msg_locale,
+                        fallback_locale=fallback_locale,
+                        duration=duration_text,
+                        days=expiry_days,
+                    )
+                )
             else:
-                guest_sentence += " The link is single-use."
-            parts.append(guest_sentence)
+                parts.append(
+                    translate(
+                        "bot.invite.dm.guestpass_no_expiry",
+                        locale=msg_locale,
+                        fallback_locale=fallback_locale,
+                        duration=duration_text,
+                    )
+                )
         else:
             if expiry_days:
-                parts.append(f"This link is single-use and expires in {expiry_days} day(s).")
+                parts.append(
+                    translate(
+                        "bot.invite.dm.single_use_expires",
+                        locale=msg_locale,
+                        fallback_locale=fallback_locale,
+                        days=expiry_days,
+                    )
+                )
             else:
-                parts.append("This link is single-use.")
+                parts.append(
+                    translate(
+                        "bot.invite.dm.single_use",
+                        locale=msg_locale,
+                        fallback_locale=fallback_locale,
+                    )
+                )
         parts.append(
-            "Open it to create your media server account — the wizard walks you "
-            "through the rest (apps, requests, Discord)."
+            translate(
+                "bot.invite.dm.instructions",
+                locale=msg_locale,
+                fallback_locale=fallback_locale,
+            )
         )
         return "\n\n".join(parts)
 
@@ -128,7 +165,10 @@ class OnboardingService:
         source: str,
         guestpass_duration: timedelta | None = None,
         replace_invitation: dict[str, Any] | None = None,
+        locale: str | None = None,
     ) -> tuple[OperationResult, RelayContent]:
+        reply_locale = locale or self.settings.discord_locale
+        fallback_locale = self.settings.discord_locale
         relay = RelayContent()
         if self.webhooks.is_enabled():
             try:
@@ -140,9 +180,15 @@ class OnboardingService:
                 return (
                     OperationResult(
                         ok=False,
-                        summary="onboarding gate blocked",
-                        user_facing=(
-                            "Onboarding is temporarily unavailable — an admin has been notified."
+                        summary=translate(
+                            "bot.invite.gate_blocked_summary",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
+                        ),
+                        user_facing=translate(
+                            "bot.invite.gate_blocked",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
                         ),
                     ),
                     RelayContent(),
@@ -182,12 +228,14 @@ class OnboardingService:
             label=label,
         )
         url = self.wizarr.full_invite_url(inv)
+        target_locale = await user_locale(self.repo, self.settings, target.discord_id)
         text = self.invite_dm_text(
             target,
             url,
             relay,
             guestpass_seconds=guestpass_seconds,
             expires_days=expires,
+            locale=target_locale,
         )
         if not await self.notifier.send_dm(target.discord_id, text, relay.dm_files):
             try:
@@ -230,8 +278,17 @@ class OnboardingService:
         )
         result = OperationResult(
             ok=True,
-            summary=f"Invite sent to {target.username}",
-            user_facing="Sent! Check your DMs for your personal invite link.",
+            summary=translate(
+                "bot.invite.sent.summary",
+                locale=reply_locale,
+                fallback_locale=fallback_locale,
+                username=target.username,
+            ),
+            user_facing=translate(
+                "bot.invite.sent.user_facing",
+                locale=reply_locale,
+                fallback_locale=fallback_locale,
+            ),
         )
         return result, relay
 
@@ -242,59 +299,128 @@ class OnboardingService:
         admin_mode: bool,
         is_admin: bool,
         channel_id: int | None = None,
+        locale: str | None = None,
     ) -> OperationResult:
+        reply_locale = locale or self.settings.discord_locale
+        admin_locale = self.settings.discord_locale
+        fallback_locale = self.settings.discord_locale
         uid = str(target.discord_id)
         if admin_mode:
             if not is_admin:
                 return OperationResult(
                     ok=False,
-                    summary="permission denied",
-                    user_facing="You need the Manage Server permission to invite other users.",
+                    summary=translate(
+                        "bot.invite.summary.permission_denied",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    user_facing=translate(
+                        "bot.invite.admin_permission_required",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
                 )
             if target.is_bot:
                 return OperationResult(
                     ok=False,
-                    summary="target is a bot",
-                    user_facing="That's a bot account.",
+                    summary=translate(
+                        "bot.common.summary.target_is_bot",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    user_facing=translate(
+                        "bot.common.bot_account",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
                 )
             if not target.in_guild:
                 return OperationResult(
                     ok=False,
-                    summary="target not in guild",
-                    user_facing="That user is not in this server.",
+                    summary=translate(
+                        "bot.common.summary.target_not_in_guild",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    user_facing=translate(
+                        "bot.invite.admin_member_not_in_server",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
                 )
             if await self.repo.is_blocklisted(uid):
                 return OperationResult(
                     ok=False,
-                    summary="user is blocklisted",
-                    user_facing="User is blocklisted; run /unblock first.",
+                    summary=translate(
+                        "bot.common.summary.user_blocklisted",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    user_facing=translate(
+                        "bot.common.blocklisted",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
                 )
         else:
             if not self.settings.self_serve:
                 return OperationResult(
                     ok=False,
-                    summary="self-serve disabled",
-                    user_facing="Self-serve invites are disabled — ask an admin.",
+                    summary=translate(
+                        "bot.invite.summary.self_serve_disabled",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    user_facing=translate(
+                        "bot.invite.self_serve.disabled",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
                 )
             if self.settings.invites_channel_id and channel_id != self.settings.invites_channel_id:
                 return OperationResult(
                     ok=False,
-                    summary="wrong channel",
-                    user_facing=(f"Please use `/invite` in <#{self.settings.invites_channel_id}>."),
+                    summary=translate(
+                        "bot.invite.summary.wrong_channel",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    user_facing=translate(
+                        "bot.invite.self_serve.wrong_channel",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                        channel_id=self.settings.invites_channel_id,
+                    ),
                 )
             if self.settings.allowed_role_ids and not (
                 set(target.roles) & set(self.settings.allowed_role_ids)
             ):
                 return OperationResult(
                     ok=False,
-                    summary="role required",
-                    user_facing="You don't have the role required to request an invite.",
+                    summary=translate(
+                        "bot.invite.summary.role_required",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    user_facing=translate(
+                        "bot.invite.self_serve.role_required",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
                 )
             if await self.repo.is_blocklisted(uid):
                 return OperationResult(
                     ok=False,
-                    summary="user is blocklisted",
-                    user_facing="You are blocklisted and cannot request an invite.",
+                    summary=translate(
+                        "bot.common.summary.user_blocklisted",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    user_facing=translate(
+                        "bot.invite.self_serve.blocklisted",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
                 )
 
         user = await self.repo.get_user(uid)
@@ -304,24 +430,50 @@ class OnboardingService:
 
         if user_status == "mapped":
             if admin_mode:
-                msg = f"{target.username} is already set up and linked to Seerr."
-            else:
-                msg = (
-                    "You're already set up and linked to Seerr. If you need your invite "
-                    "or login link again, ask an admin."
+                msg = translate(
+                    "bot.invite.mapped.admin",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                    username=target.username,
                 )
-            return OperationResult(ok=True, summary="already mapped", user_facing=msg)
+            else:
+                msg = translate(
+                    "bot.invite.mapped.self",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                )
+            return OperationResult(
+                ok=True,
+                summary=translate(
+                    "bot.invite.summary.already_mapped",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=msg,
+            )
         if user_status == "used":
             if admin_mode:
-                msg = (
-                    f"{target.username} already used their invite — finishing the account link now."
+                msg = translate(
+                    "bot.invite.used.admin",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                    username=target.username,
                 )
             else:
-                msg = (
-                    "Your invite was already used — I'm still finishing the account link. "
-                    "You'll get a DM when it's ready."
+                msg = translate(
+                    "bot.invite.used.self",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
                 )
-            return OperationResult(ok=True, summary="invite already used", user_facing=msg)
+            return OperationResult(
+                ok=True,
+                summary=translate(
+                    "bot.invite.summary.invite_used",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=msg,
+            )
 
         if inv is not None and inv_status == "pending" and inv.get("wizarr_invite_id") is not None:
             live = await self.get_live_invitation(
@@ -336,33 +488,75 @@ class OnboardingService:
                         url = ""
                     if url:
                         await self.repo.update_invitation_by_id(inv["id"], invite_url=url)
+                        target_locale = await user_locale(self.repo, self.settings, uid)
                         text = self.invite_dm_text(
-                            target, url, expires_days=self.settings.wizarr_expires_days
+                            target,
+                            url,
+                            expires_days=self.settings.wizarr_expires_days,
+                            locale=target_locale,
                         )
                         if await self.notifier.send_dm(uid, text):
                             if admin_mode:
                                 await self.notifier.notify_admin(
-                                    f"✉️ Admin re-sent invite to <@{uid}> "
-                                    f"(`{target.username}`) via DM."
+                                    translate(
+                                        "bot.invite.admin.resent",
+                                        locale=admin_locale,
+                                        fallback_locale=fallback_locale,
+                                        uid=uid,
+                                        username=target.username,
+                                    )
                                 )
-                                msg = f"Invite re-sent to {target.username} via DM."
+                                msg = translate(
+                                    "bot.invite.resent.admin",
+                                    locale=reply_locale,
+                                    fallback_locale=fallback_locale,
+                                    username=target.username,
+                                )
                             else:
-                                msg = "I re-sent your invite link via DM."
+                                msg = translate(
+                                    "bot.invite.resent.self",
+                                    locale=reply_locale,
+                                    fallback_locale=fallback_locale,
+                                )
                             return OperationResult(
-                                ok=True, summary="pending invite re-sent", user_facing=msg
+                                ok=True,
+                                summary=translate(
+                                    "bot.invite.summary.resent",
+                                    locale=reply_locale,
+                                    fallback_locale=fallback_locale,
+                                ),
+                                user_facing=msg,
                             )
                         if admin_mode:
                             await self.notifier.notify_admin(
-                                f"⚠️ Admin invite for <@{uid}> (`{target.username}`) "
-                                "failed: couldn't DM target."
+                                translate(
+                                    "bot.invite.admin.dm_failed",
+                                    locale=admin_locale,
+                                    fallback_locale=fallback_locale,
+                                    uid=uid,
+                                    username=target.username,
+                                )
                             )
-                            msg = f"Couldn't DM {target.username} — they may have DMs closed."
+                            msg = translate(
+                                "bot.invite.dm_failed.admin_closed",
+                                locale=reply_locale,
+                                fallback_locale=fallback_locale,
+                                username=target.username,
+                            )
                         else:
-                            msg = (
-                                "I couldn't DM you — enable DMs from server members and try again."
+                            msg = translate(
+                                "bot.invite.dm_failed.self_retry",
+                                locale=reply_locale,
+                                fallback_locale=fallback_locale,
                             )
                         return OperationResult(
-                            ok=False, summary="pending invite DM failed", user_facing=msg
+                            ok=False,
+                            summary=translate(
+                                "bot.invite.summary.dm_failed",
+                                locale=reply_locale,
+                                fallback_locale=fallback_locale,
+                            ),
+                            user_facing=msg,
                         )
                 elif live_status == "used":
                     used_by = live.get("used_by")
@@ -382,59 +576,115 @@ class OnboardingService:
                         },
                     )
                     if admin_mode:
-                        msg = (
-                            f"{target.username} already used their invite — finishing the "
-                            "account link now."
+                        msg = translate(
+                            "bot.invite.used.admin",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
+                            username=target.username,
                         )
                     else:
-                        msg = (
-                            "You already used your invite — finishing the account link now. "
-                            "You'll get a DM when it's ready."
+                        msg = translate(
+                            "bot.invite.used.live_self",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
                         )
-                    return OperationResult(ok=True, summary="invite already used", user_facing=msg)
+                    return OperationResult(
+                        ok=True,
+                        summary=translate(
+                            "bot.invite.summary.invite_used",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
+                        ),
+                        user_facing=msg,
+                    )
 
         source = "admin" if admin_mode else "command"
         try:
-            result, _relay = await self.issue_invite(target, source=source)
+            result, _relay = await self.issue_invite(target, source=source, locale=reply_locale)
         except DmFailed:
             if admin_mode:
                 await self.notifier.notify_admin(
-                    f"⚠️ Admin invite for <@{uid}> (`{target.username}`) failed: couldn't DM target."
+                    translate(
+                        "bot.invite.admin.dm_failed",
+                        locale=admin_locale,
+                        fallback_locale=fallback_locale,
+                        uid=uid,
+                        username=target.username,
+                    )
                 )
                 return OperationResult(
                     ok=False,
-                    summary="DM failed for target",
-                    user_facing=(
-                        f"Couldn't DM {target.username} — they may have DMs closed or "
-                        "blocked the bot."
+                    summary=translate(
+                        "bot.invite.summary.dm_failed_target",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    user_facing=translate(
+                        "bot.invite.dm_failed.admin_blocked",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                        username=target.username,
                     ),
                 )
             return OperationResult(
                 ok=False,
-                summary="DM failed",
-                user_facing=(
-                    "I couldn't DM you — enable DMs from this server and run `/invite` again."
+                summary=translate(
+                    "bot.invite.summary.dm_failed_self",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.invite.dm_failed.self_again",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
                 ),
             )
         except ApiError as exc:
             log.error("Wizarr invite creation failed: %s", exc)
-            await self.notifier.notify_admin(f"⚠️ `/invite` for <@{uid}> failed at Wizarr: {exc}")
+            await self.notifier.notify_admin(
+                translate(
+                    "bot.invite.admin.wizarr_failed",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                    uid=uid,
+                    error=exc,
+                )
+            )
             return OperationResult(
                 ok=False,
-                summary="Wizarr invite creation failed",
-                user_facing="Couldn't create an invite right now — an admin has been notified.",
+                summary=translate(
+                    "bot.invite.summary.wizarr_failed",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.invite.wizarr_failed",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
             )
         if admin_mode:
             if not result.ok:
                 return result
             await self.notifier.notify_admin(
-                f"✉️ Admin invite sent to <@{uid}> (`{target.username}`) via DM."
+                translate(
+                    "bot.invite.admin.sent",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                    uid=uid,
+                    username=target.username,
+                )
             )
             return OperationResult(
                 ok=True,
                 summary=result.summary,
                 steps=result.steps,
-                user_facing=f"Invite sent to {target.username} via DM.",
+                user_facing=translate(
+                    "bot.invite.sent.admin",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                    username=target.username,
+                ),
             )
         return result
 
@@ -582,8 +832,15 @@ class OnboardingService:
             if error_count >= 3 and not (user_row or {}).get("admin_notified"):
                 await self.repo.upsert_user(discord_user_id=uid, admin_notified=True)
                 await self.notifier.notify_admin(
-                    f"⚠️ Linking failed {error_count}x for <@{uid}> "
-                    f"(Jellyfin user `{used_by}`): {error}"
+                    translate(
+                        "bot.onboarding.admin.linking_failed",
+                        locale=self.settings.discord_locale,
+                        fallback_locale=self.settings.discord_locale,
+                        count=error_count,
+                        uid=uid,
+                        jellyfin_username=used_by,
+                        error=error,
+                    )
                 )
             return
 
@@ -645,12 +902,23 @@ class OnboardingService:
         )
         await self._send_dm_safe(
             uid,
-            "You're all set! Your Discord account is now linked to Seerr, so anything "
-            "you request from Discord shows up under your account.",
+            translate(
+                "bot.onboarding.dm.mapped",
+                locale=await user_locale(self.repo, self.settings, uid),
+                fallback_locale=self.settings.discord_locale,
+            ),
         )
         username = (user_row or {}).get("discord_username") or ""
         await self.notifier.notify_admin(
-            f"✅ Mapped <@{uid}> (`{username}`) -> Seerr user `{seerr_id}` (Jellyfin `{used_by}`)"
+            translate(
+                "bot.onboarding.admin.mapped",
+                locale=self.settings.discord_locale,
+                fallback_locale=self.settings.discord_locale,
+                uid=uid,
+                username=username,
+                seerr_id=seerr_id,
+                jellyfin_username=used_by,
+            )
         )
         log.info(
             "mapped discord %s -> seerr %s (jellyfin %s / %s)",
@@ -661,18 +929,44 @@ class OnboardingService:
         )
 
     async def link_existing(
-        self, target: TargetUser, seerr_user_query: str, actor: str = ""
+        self,
+        target: TargetUser,
+        seerr_user_query: str,
+        actor: str = "",
+        *,
+        locale: str | None = None,
     ) -> OperationResult:
+        reply_locale = locale or self.settings.discord_locale
+        admin_locale = self.settings.discord_locale
+        fallback_locale = self.settings.discord_locale
         uid = str(target.discord_id)
         if target.is_bot:
             return OperationResult(
-                ok=False, summary="target is a bot", user_facing="That's a bot account."
+                ok=False,
+                summary=translate(
+                    "bot.common.summary.target_is_bot",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.common.bot_account",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
             )
         if not target.in_guild:
             return OperationResult(
                 ok=False,
-                summary="target not in guild",
-                user_facing="That member is not in this server.",
+                summary=translate(
+                    "bot.common.summary.target_not_in_guild",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.onboarding.link.member_not_in_server",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
             )
         try:
             users = await self.questorr.seerr_users()
@@ -680,18 +974,32 @@ class OnboardingService:
             log.error("link-existing: could not list Seerr users: %s", exc)
             return OperationResult(
                 ok=False,
-                summary="could not list Seerr users",
-                user_facing=f"Could not read Seerr users from Questorr: {exc}",
+                summary=translate(
+                    "bot.onboarding.link.summary.list_failed",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.onboarding.link.list_failed",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                    error=exc,
+                ),
             )
         matches = match_seerr_users(users, seerr_user_query)
         if not matches:
             return OperationResult(
                 ok=False,
-                summary="no Seerr user match",
-                user_facing=(
-                    f"No Seerr user matches `{seerr_user_query}`. Try their exact Seerr "
-                    "username, email or numeric id — if they don't have a Seerr account "
-                    "yet, they need to log into Seerr once first."
+                summary=translate(
+                    "bot.onboarding.link.summary.no_match",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.onboarding.link.no_match",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                    query=seerr_user_query,
                 ),
             )
         if len(matches) > 1:
@@ -700,10 +1008,17 @@ class OnboardingService:
             )
             return OperationResult(
                 ok=False,
-                summary="multiple Seerr user matches",
-                user_facing=(
-                    f"Multiple Seerr users match `{seerr_user_query}`: {listing}. "
-                    "Re-run with the numeric id."
+                summary=translate(
+                    "bot.onboarding.link.summary.multiple_matches",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.onboarding.link.multiple_matches",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                    query=seerr_user_query,
+                    listing=listing,
                 ),
             )
         su = matches[0]
@@ -723,8 +1038,17 @@ class OnboardingService:
             log.error("link-existing: Questorr rejected mapping: %s", exc)
             return OperationResult(
                 ok=False,
-                summary="Questorr rejected mapping",
-                user_facing=f"Questorr rejected the mapping: {exc}",
+                summary=translate(
+                    "bot.onboarding.link.summary.rejected",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.onboarding.link.rejected",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                    error=exc,
+                ),
             )
 
         inv = await self.repo.get_invitation(uid)
@@ -767,14 +1091,35 @@ class OnboardingService:
             await self.repo.upsert_user(discord_user_id=uid, channel_hidden=hidden)
         await self._send_dm_safe(
             uid,
-            "You're all set! Your Discord account is now linked to Seerr, so anything "
-            "you request from Discord shows up under your account.",
+            translate(
+                "bot.onboarding.dm.mapped",
+                locale=await user_locale(self.repo, self.settings, uid),
+                fallback_locale=fallback_locale,
+            ),
         )
-        actor_suffix = f" by {actor}" if actor else ""
-        await self.notifier.notify_admin(
-            f"🔗 Manually linked <@{uid}> (`{target.username}`) → Seerr user "
-            f"`{su.get('username') or su.get('displayName')}` (#{seerr_id}){actor_suffix}"
-        )
+        seerr_display = su.get("username") or su.get("displayName")
+        if actor:
+            admin_notice = translate(
+                "bot.onboarding.admin.linked_by",
+                locale=admin_locale,
+                fallback_locale=fallback_locale,
+                uid=uid,
+                username=target.username,
+                seerr_username=seerr_display,
+                seerr_id=seerr_id,
+                actor=actor,
+            )
+        else:
+            admin_notice = translate(
+                "bot.onboarding.admin.linked",
+                locale=admin_locale,
+                fallback_locale=fallback_locale,
+                uid=uid,
+                username=target.username,
+                seerr_username=seerr_display,
+                seerr_id=seerr_id,
+            )
+        await self.notifier.notify_admin(admin_notice)
         event_user = await self.repo.get_user(uid)
         await self.webhooks.emit(
             "user.mapped",
@@ -786,11 +1131,33 @@ class OnboardingService:
             },
         )
         display = su.get("displayName") or su.get("username")
-        msg = f"Linked {target.display_name} to Seerr user **{display}** (#{seerr_id})."
         if hidden is True:
-            msg += " The invites channel is hidden from them."
+            msg = translate(
+                "bot.onboarding.link.done_hidden",
+                locale=reply_locale,
+                fallback_locale=fallback_locale,
+                display_name=target.display_name,
+                seerr_username=display,
+                seerr_id=seerr_id,
+            )
         elif self.settings.legacy_hide_channels and self.settings.invites_channel_id:
-            msg += " (Couldn't hide the invites channel — check logs/admin channel.)"
+            msg = translate(
+                "bot.onboarding.link.done_hide_failed",
+                locale=reply_locale,
+                fallback_locale=fallback_locale,
+                display_name=target.display_name,
+                seerr_username=display,
+                seerr_id=seerr_id,
+            )
+        else:
+            msg = translate(
+                "bot.onboarding.link.done",
+                locale=reply_locale,
+                fallback_locale=fallback_locale,
+                display_name=target.display_name,
+                seerr_username=display,
+                seerr_id=seerr_id,
+            )
         log.info(
             "manually linked discord %s (%s) -> seerr %s (%s)",
             uid,
@@ -800,7 +1167,13 @@ class OnboardingService:
         )
         return OperationResult(
             ok=True,
-            summary=f"Linked {target.username} to Seerr user #{seerr_id}",
+            summary=translate(
+                "bot.onboarding.link.summary.done",
+                locale=reply_locale,
+                fallback_locale=fallback_locale,
+                username=target.username,
+                seerr_id=seerr_id,
+            ),
             user_facing=msg[:1900],
         )
 

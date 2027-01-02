@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+import usherr.i18n as i18n_module
 from usherr import __version__
 from usherr.config import ConfigError, Settings
 from usherr.models import Event
@@ -19,18 +21,74 @@ from usherr.settings_store import ConfigStore
 from usherr.state import Repository
 from usherr.webui.app import create_app
 from usherr.webui.auth import SessionManager, hash_password
+from usherr.webui.routers import validation_error_response
 
 ADMIN_USERNAME = "admin"
 ADMIN_PASSWORD = "admin-password-123"
+
+SYNTH_LOCALE = "qaa-QZ"
+
+_SYNTH_API_CATALOG: dict[str, Any] = {
+    "auth": {
+        "authenticationRequired": "QAA-AUTH-REQUIRED",
+        "insufficientPermissions": "QAA-FORBIDDEN",
+        "invalidCsrf": "QAA-CSRF",
+    },
+    "docs": {"notFound": "QAA-DOC-MISSING"},
+    "http": {
+        "notFound": "QAA-NOT-FOUND",
+        "unknownSettingKey": "QAA-UNKNOWN-KEY {{setting}}",
+    },
+    "session": {"invalidCredentials": "QAA-BAD-CREDENTIALS"},
+    "settings": {
+        "discord": {
+            "token": {
+                "help": "QAA-TOKEN-HELP",
+                "label": "QAA-TOKEN-LABEL",
+            }
+        }
+    },
+    "setup": {
+        "checks": {
+            "configuration": {
+                "detail": "QAA-CONFIG-DETAIL",
+                "label": "QAA-CONFIG-LABEL",
+            },
+            "encryption": {
+                "detail": "QAA-ENC-DETAIL",
+                "label": "QAA-ENC-LABEL",
+            },
+        },
+        "encryptionNotConfigured": "QAA-ENC-MISSING",
+    },
+    "validation": {
+        "failed": "QAA-VALIDATION-FAILED",
+        "locale": "QAA-LOCALE '{{setting}}' in {{locales}}",
+        "url": "QAA-URL '{{setting}}'{{env}}",
+    },
+}
+
+
+def _install_synthetic_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        i18n_module,
+        "_CATALOGS",
+        {
+            "en": {"api": {}},
+            SYNTH_LOCALE: {"api": _SYNTH_API_CATALOG},
+        },
+    )
 
 
 class FakeJobs:
     def __init__(self) -> None:
         self.submitted: list[tuple[str, Any]] = []
+        self.locales: list[str] = []
         self.records: dict[str, dict[str, Any]] = {}
 
-    async def submit(self, kind: str, target: Any = None) -> str:
+    async def submit(self, kind: str, target: Any = None, *, locale: str = "en") -> str:
         self.submitted.append((kind, target))
+        self.locales.append(locale)
         job_id = f"job_{len(self.submitted)}"
         self.records[job_id] = {
             "id": job_id,
@@ -1762,6 +1820,86 @@ async def test_docs_index_content_and_traversal(
         assert response.status_code == 404, (bad_slug, response.status_code)
 
 
+async def test_localized_docs_and_dotted_slug_validation(
+    repository: Repository,
+    tmp_path: Path,
+) -> None:
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    (docs_dir / "getting-started.md").write_text(
+        "# Getting Started\n\nEnglish content.\n", encoding="utf-8"
+    )
+    (docs_dir / "getting-started.de.md").write_text(
+        "# Erste Schritte\n\nDeutscher Inhalt.\n", encoding="utf-8"
+    )
+    (docs_dir / "getting-started.pt-BR.md").write_text(
+        "# Primeiros passos\n\nConteúdo em português.\n", encoding="utf-8"
+    )
+    (docs_dir / "getting-started.PT-BR.md").write_text(
+        "# Invalid case\n\nShould not be indexed.\n", encoding="utf-8"
+    )
+    (docs_dir / "custom-guide.fr.md").write_text("Contenu sans titre.\n", encoding="utf-8")
+
+    runtime = await _make_runtime(repository)
+    runtime.docs_dir = docs_dir
+    client = _client(runtime)
+    _session(client)
+
+    index = client.get("/api/docs")
+    assert index.status_code == 200
+    entries = {entry["slug"]: entry for entry in index.json()}
+    assert entries["getting-started"] == {
+        "slug": "getting-started",
+        "title": "Getting Started",
+        "section": "Getting Started",
+        "lang": "en",
+        "base": "getting-started",
+    }
+    assert entries["getting-started.de"] == {
+        "slug": "getting-started.de",
+        "title": "Erste Schritte",
+        "section": "Getting Started",
+        "lang": "de",
+        "base": "getting-started",
+    }
+    assert entries["getting-started.pt-BR"]["section"] == "Getting Started"
+    assert entries["getting-started.pt-BR"]["lang"] == "pt-BR"
+    assert entries["getting-started.pt-BR"]["base"] == "getting-started"
+    assert entries["custom-guide.fr"] == {
+        "slug": "custom-guide.fr",
+        "title": "Custom Guide",
+        "section": "Documentation",
+        "lang": "fr",
+        "base": "custom-guide",
+    }
+    assert "getting-started.PT-BR" not in entries
+
+    # Index entries must always be fetchable.
+    for slug in entries:
+        response = client.get(f"/api/docs/{slug}")
+        assert response.status_code == 200, (slug, response.status_code)
+
+    for route in (
+        "/api/docs/getting-started.de",
+        "/api/docs/getting-started.de.md",
+        "/api/docs/getting-started.pt-BR",
+    ):
+        response = client.get(route)
+        assert response.status_code == 200, (route, response.status_code)
+        assert response.json()["markdown"]
+
+    for bad_slug in (
+        "getting-started.",
+        "getting-started..md",
+        "getting-started.de.extra",
+        "getting-started.DE",
+        "getting-started.123",
+        "getting-started.d",
+    ):
+        response = client.get(f"/api/docs/{bad_slug}")
+        assert response.status_code == 404, (bad_slug, response.status_code)
+
+
 async def test_spa_fallback_and_static_serving(repository: Repository, tmp_path: Path) -> None:
     static_dir = tmp_path / "static"
     static_dir.mkdir()
@@ -1790,6 +1928,150 @@ async def test_spa_fallback_and_static_serving(repository: Repository, tmp_path:
     fallback = plain_client.get("/")
     assert fallback.status_code == 200
     assert "/api/docs" in fallback.text
+
+
+def test_localized_validation_error_response(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_synthetic_catalog(monkeypatch)
+    empty = validation_error_response([], locale=SYNTH_LOCALE)
+    assert empty.status_code == 422
+    assert json.loads(empty.body) == {
+        "detail": "QAA-VALIDATION-FAILED",
+        "errors": [],
+    }
+    default_empty = validation_error_response([])
+    assert json.loads(default_empty.body)["detail"] == "Validation failed"
+    filled = validation_error_response(["first", "second"], locale=SYNTH_LOCALE)
+    assert json.loads(filled.body) == {
+        "detail": "first; second",
+        "errors": ["first", "second"],
+    }
+
+
+async def test_api_locale_header_default_setting_and_discord_independence(
+    repository: Repository,
+    base_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = await _make_runtime(repository, base_env)
+    _install_synthetic_catalog(monkeypatch)
+    client = _client(runtime)
+    csrf = _csrf(client)
+
+    # Header selects the localized label and validation prose.
+    localized = client.get("/api/settings", headers={"X-Usherr-Locale": SYNTH_LOCALE})
+    assert localized.status_code == 200
+    localized_entries = {
+        entry["key"]: entry for group in localized.json()["groups"].values() for entry in group
+    }
+    assert localized_entries["discord.token"]["label"] == "QAA-TOKEN-LABEL"
+    assert localized_entries["discord.token"]["help"] == "QAA-TOKEN-HELP"
+
+    english = client.get("/api/settings")
+    english_entries = {
+        entry["key"]: entry for group in english.json()["groups"].values() for entry in group
+    }
+    assert english_entries["discord.token"]["label"] == "Discord Bot Token"
+    assert (
+        english_entries["discord.token"]["help"] == "Bot token from the Discord Developer Portal."
+    )
+
+    state = client.get("/api/setup/state", headers={"X-Usherr-Locale": SYNTH_LOCALE})
+    assert state.status_code == 200
+    checks = {check["name"]: check for check in state.json()["checks"]}
+    assert checks["configuration"]["label"] == "QAA-CONFIG-LABEL"
+    assert checks["configuration"]["detail"] == "QAA-CONFIG-DETAIL"
+    assert checks["encryption"]["label"] == "QAA-ENC-LABEL"
+    assert checks["encryption"]["detail"] == "QAA-ENC-MISSING"
+
+    state_en = client.get("/api/setup/state").json()
+    checks_en = {check["name"]: check for check in state_en["checks"]}
+    assert checks_en["configuration"]["label"] == "Configuration"
+    assert checks_en["configuration"]["detail"] == "All required settings are present"
+    assert checks_en["encryption"]["label"] == "Encryption"
+    assert (
+        checks_en["encryption"]["detail"]
+        == "Encryption key is not configured; secrets are stored in plaintext"
+    )
+
+    # Validation errors from settings_store and routers follow the header locale.
+    invalid = client.put(
+        "/api/settings/wizarr.url",
+        json={"value": "not-a-url"},
+        headers={"X-CSRF-Token": csrf, "X-Usherr-Locale": SYNTH_LOCALE},
+    )
+    assert invalid.status_code == 422
+    assert invalid.json()["errors"] == ["QAA-URL 'wizarr.url' (WIZARR_URL)"]
+    unknown = client.put(
+        "/api/settings/not.a.key",
+        json={"value": "x"},
+        headers={"X-CSRF-Token": csrf, "X-Usherr-Locale": SYNTH_LOCALE},
+    )
+    assert unknown.status_code == 404
+    assert unknown.json()["detail"] == "QAA-UNKNOWN-KEY not.a.key"
+    bad_locale = client.put(
+        "/api/settings/webui.default_locale",
+        json={"value": "fr-FR"},
+        headers={"X-CSRF-Token": csrf, "X-Usherr-Locale": SYNTH_LOCALE},
+    )
+    assert bad_locale.status_code == 422
+    assert bad_locale.json()["errors"] == ["QAA-LOCALE 'webui.default_locale' in en, qaa-QZ"]
+
+    # 401/auth and 403/CSRF dependency errors use the header too.
+    fresh = _client(runtime, authenticated=False)
+    unauth = fresh.get("/api/settings", headers={"X-Usherr-Locale": SYNTH_LOCALE})
+    assert unauth.status_code == 401
+    assert unauth.json()["detail"] == "QAA-AUTH-REQUIRED"
+    assert fresh.get("/api/settings").json()["detail"] == "Authentication required"
+    bad_csrf = client.post(
+        "/api/setup/draft",
+        json={"step": 1, "values": {}},
+        headers={"X-CSRF-Token": "wrong", "X-Usherr-Locale": SYNTH_LOCALE},
+    )
+    assert bad_csrf.status_code == 403
+    assert bad_csrf.json()["detail"] == "QAA-CSRF"
+
+    # Docs 404 and app-level 404/validation fallbacks are localized via api.* keys.
+    missing_doc = client.get("/api/docs/missing", headers={"X-Usherr-Locale": SYNTH_LOCALE})
+    assert missing_doc.status_code == 404
+    assert missing_doc.json()["detail"] == "QAA-DOC-MISSING"
+    assert client.get("/api/docs/missing").json()["detail"] == "document not found"
+    missing_api = client.get("/api/unknown", headers={"X-Usherr-Locale": SYNTH_LOCALE})
+    assert missing_api.status_code == 404
+    assert missing_api.json()["detail"] == "QAA-NOT-FOUND"
+    assert client.get("/api/unknown").json()["detail"] == "Not Found"
+
+    # Job submission carries the resolved request locale.
+    applied = client.post(
+        "/api/settings/encryption/apply",
+        headers={"X-CSRF-Token": csrf, "X-Usherr-Locale": SYNTH_LOCALE},
+    )
+    assert applied.status_code == 200
+    assert runtime.jobs.locales[-1] == SYNTH_LOCALE
+
+    # Absent header uses webui.default_locale, never discord.locale.
+    original_settings = runtime.settings
+    runtime.settings = replace(original_settings, default_locale=SYNTH_LOCALE, discord_locale="en")
+    default_localized = client.get("/api/settings")
+    default_entries = {
+        entry["key"]: entry
+        for group in default_localized.json()["groups"].values()
+        for entry in group
+    }
+    assert default_entries["discord.token"]["label"] == "QAA-TOKEN-LABEL"
+    header_override = client.get("/api/settings", headers={"X-Usherr-Locale": "en"})
+    override_entries = {
+        entry["key"]: entry
+        for group in header_override.json()["groups"].values()
+        for entry in group
+    }
+    assert override_entries["discord.token"]["label"] == "Discord Bot Token"
+    runtime.settings = replace(original_settings, default_locale="en", discord_locale=SYNTH_LOCALE)
+    discord_only = client.get("/api/settings")
+    discord_entries = {
+        entry["key"]: entry for group in discord_only.json()["groups"].values() for entry in group
+    }
+    assert discord_entries["discord.token"]["label"] == "Discord Bot Token"
+    runtime.settings = original_settings
 
 
 async def test_request_validation_errors_are_json_with_detail(

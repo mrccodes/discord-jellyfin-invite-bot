@@ -1,0 +1,33 @@
+{
+  "meta": {
+    "dir": "ltr",
+    "englishName": "German",
+    "nativeName": "Deutsch"
+  },
+  "namespaces": {
+    "common": {
+      "document": {
+        "title": "usherr — Einrichtung & Web UI"
+      },
+      "emptyValue": "",
+      "greeting": "Hallo",
+      "interpolated": "Hallo {{name}}",
+      "items_one": "{{count}} Eintrag",
+      "items_other": "{{count}} Einträge",
+      "whitespaceValue": "   "
+    },
+    "dashboard": {
+      "title": "Übersicht"
+    },
+    "settings": {
+      "fields": {
+        "discord": {
+          "locale": {
+            "help": "Sprache für Bot-Nachrichten.",
+            "label": "Bot-Sprache"
+          }
+        }
+      }
+    }
+  }
+}

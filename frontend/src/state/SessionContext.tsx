@@ -10,6 +10,7 @@ import {
 
 import { api, ApiError, setCsrfToken } from "../api/client";
 import type { SessionInfo } from "../api/types";
+import { i18n } from "../i18n";
 
 interface SessionContextValue {
   session: SessionInfo | null;
@@ -71,13 +72,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           const retryMessage =
             retryCaught instanceof Error
               ? retryCaught.message
-              : "Could not load session.";
+              : i18n.t("common:session.loadFailed");
           setError(retryMessage);
           return null;
         }
       }
       const message =
-        caught instanceof Error ? caught.message : "Could not load session.";
+        caught instanceof Error ? caught.message : i18n.t("common:session.loadFailed");
       setError(message);
       return null;
     } finally {

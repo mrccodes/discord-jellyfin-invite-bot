@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 from starlette.responses import Response
 
+import usherr.i18n as i18n_module
 import usherr.webui.auth as auth_module
 from usherr.state import Repository
 from usherr.webui.auth import (
@@ -306,6 +307,45 @@ async def test_login_failure_map_is_bounded_and_evicts_stale_ips(
     manager.record_login_failure("10.0.0.4")
     assert len(manager._login_failures) == 1
     assert "10.0.0.4" in manager._login_failures
+
+
+async def test_auth_errors_and_validation_use_request_locale(
+    repository: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    synth = "qaa-QZ"
+    monkeypatch.setattr(
+        i18n_module,
+        "_CATALOGS",
+        {
+            "en": {"api": {}},
+            synth: {
+                "api": {
+                    "auth": {
+                        "authenticationRequired": "QAA-AUTH-REQUIRED",
+                        "passwordTooShort": "QAA-PASSWORD-MIN {{min}}",
+                        "usernameInvalid": "QAA-USERNAME-INVALID",
+                    }
+                }
+            },
+        },
+    )
+    manager = _manager(repository)
+    runtime = SimpleNamespace(
+        session_manager=manager,
+        settings=SimpleNamespace(default_locale="en", discord_locale=synth),
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await require_auth(_request(runtime=runtime, headers={"X-Usherr-Locale": synth}))
+    assert exc_info.value.detail == "QAA-AUTH-REQUIRED"
+    with pytest.raises(HTTPException) as exc_info:
+        await require_auth(_request(runtime=runtime))
+    assert exc_info.value.detail == "Authentication required"
+    with pytest.raises(ValueError) as exc_info:
+        validate_username("a", locale=synth)
+    assert str(exc_info.value) == "QAA-USERNAME-INVALID"
+    with pytest.raises(ValueError) as exc_info:
+        validate_password("short", locale=synth)
+    assert str(exc_info.value) == "QAA-PASSWORD-MIN 12"
 
 
 async def test_setup_complete_flag(repository: Repository) -> None:

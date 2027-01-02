@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from .i18n import translate
+
 
 @dataclass(frozen=True)
 class TargetUser:
@@ -45,21 +47,36 @@ class OperationResult:
     def failed_steps(self) -> tuple[StepResult, ...]:
         return tuple(step for step in self.steps if not step.ok and not step.skipped)
 
-    def format_report(self) -> str:
+    def format_report(self, locale: str | None = None) -> str:
         lines: list[str] = []
         if self.summary:
             lines.append(self.summary)
         for step in self.steps:
             if step.skipped:
-                status = "skipped"
+                status = translate("bot.report.status.skipped", locale=locale)
             elif step.ok:
-                status = "ok"
+                status = translate("bot.report.status.ok", locale=locale)
             else:
-                status = "failed"
-            line = f"- {step.name}: {status}"
+                status = translate("bot.report.status.failed", locale=locale)
             if step.detail:
-                line += f" ({step.detail})"
-            lines.append(line)
+                lines.append(
+                    translate(
+                        "bot.report.step_detail",
+                        locale=locale,
+                        name=step.name,
+                        status=status,
+                        detail=step.detail,
+                    )
+                )
+            else:
+                lines.append(
+                    translate(
+                        "bot.report.step",
+                        locale=locale,
+                        name=step.name,
+                        status=status,
+                    )
+                )
         return "\n".join(lines)
 
 

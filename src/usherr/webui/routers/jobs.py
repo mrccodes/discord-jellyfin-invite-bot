@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from ...i18n import translate
 from ..auth import (
     PERMISSION_SECURITY_MANAGE,
     PERMISSION_SETTINGS_READ,
@@ -18,7 +19,7 @@ from ..auth import (
 )
 from ..jobs import JOB_KINDS
 from ..schemas import JobCreateRequest
-from . import get_runtime
+from . import get_runtime, request_locale
 
 router = APIRouter(tags=["jobs"])
 
@@ -30,7 +31,14 @@ async def _require_job_reader(request: Request) -> dict[str, Any]:
         has_permission(user, PERMISSION_SETTINGS_READ)
         or has_permission(user, PERMISSION_WEBHOOKS_READ)
     ):
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+        raise HTTPException(
+            status_code=403,
+            detail=translate(
+                "api.auth.insufficientPermissions",
+                locale=request_locale(request),
+                default="Insufficient permissions",
+            ),
+        )
     return session
 
 
@@ -52,13 +60,29 @@ async def create_job(
     _sid: str = Depends(require_csrf),
 ) -> dict[str, Any]:
     session = await require_auth(request)
+    locale = request_locale(request)
     runtime = get_runtime(request)
     if payload.kind not in JOB_KINDS:
-        raise HTTPException(status_code=422, detail=f"unknown job kind: {payload.kind}")
+        raise HTTPException(
+            status_code=422,
+            detail=translate(
+                "api.jobs.unknownKind",
+                locale=locale,
+                default="unknown job kind: {{kind}}",
+                kind=payload.kind,
+            ),
+        )
     required = _permission_for_job(payload.kind)
     if not has_permission(session["user"], required):
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
-    job_id = await runtime.jobs.submit(payload.kind, payload.target)
+        raise HTTPException(
+            status_code=403,
+            detail=translate(
+                "api.auth.insufficientPermissions",
+                locale=locale,
+                default="Insufficient permissions",
+            ),
+        )
+    job_id = await runtime.jobs.submit(payload.kind, payload.target, locale=locale)
     return {"id": job_id}
 
 
@@ -80,5 +104,12 @@ async def get_job(
     runtime = get_runtime(request)
     job: dict[str, Any] | None = runtime.jobs.get(job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="job not found")
+        raise HTTPException(
+            status_code=404,
+            detail=translate(
+                "api.jobs.notFound",
+                locale=request_locale(request),
+                default="job not found",
+            ),
+        )
     return job

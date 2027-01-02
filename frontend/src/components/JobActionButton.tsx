@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import type { JobRecord } from "../api/types";
 import { JobRunError, useJob } from "../hooks/useJob";
@@ -26,6 +27,7 @@ export function JobActionButton({
   inlineError = true,
   onComplete,
 }: JobActionButtonProps) {
+  const { t } = useTranslation("common");
   const { runJob, job, running } = useJob();
   const { pushToast } = useToast();
   const [lastError, setLastError] = useState<string | null>(null);
@@ -34,7 +36,7 @@ export function JobActionButton({
     setLastError(null);
     try {
       const result = await runJob(kind, target);
-      pushToast(successMessage || `${label} completed.`, "success");
+      pushToast(successMessage || t("job.action.completed", { label }), "success");
       onComplete?.(result);
     } catch (caught) {
       const message = errorToMessage(caught);
@@ -52,16 +54,18 @@ export function JobActionButton({
         ? Math.round(job.progress * 100)
         : Math.round(job.progress)
       : null;
+  const statusText = job?.status || t("job.action.working");
 
   return (
     <span className="job-action">
       <button type="button" className={className} onClick={onClick} disabled={disabled || running}>
-        {running ? `${label}…` : label}
+        {running ? t("job.action.running", { label }) : label}
       </button>
       {running && (
         <span className="job-status" role="status">
-          {job?.status || "working"}
-          {progress !== null ? ` · ${progress}%` : ""}
+          {progress !== null
+            ? t("job.action.statusWithProgress", { status: statusText, progress })
+            : statusText}
         </span>
       )}
       {lastError && (

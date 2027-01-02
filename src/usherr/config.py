@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 
 import aiohttp
 
+from .i18n import translate
 from .secrets import SecretKeyError, validate_key
 
 BOOTSTRAP_ENV: tuple[str, ...] = (
@@ -90,6 +91,9 @@ class Settings:
     member_role_id: int | None = None
     legacy_hide_channels: tuple[int, ...] = ()
     web_ui_port: int = 8701
+    # Two independent admin-configured defaults: Web UI API prose and Discord bot prose.
+    default_locale: str = "en"
+    discord_locale: str = "en"
     encryption_key: str | None = None
     setting_sources: dict[str, str] = field(default_factory=dict)
 
@@ -128,8 +132,16 @@ class Settings:
         return True
 
 
-def load_bootstrap_settings(env: Mapping[str, str] | None = None) -> Settings:
-    """Validate only the bootstrap environment variables needed to boot the Web UI."""
+def load_bootstrap_settings(
+    env: Mapping[str, str] | None = None, *, locale: str = "en"
+) -> Settings:
+    """Validate only the bootstrap environment variables needed to boot the Web UI.
+
+    ``locale`` selects catalog messages for bootstrap validation errors (API
+    callers pass their resolved request locale); the default stays English for
+    CLI callers.
+    """
+    locale = locale or "en"
     source: Mapping[str, str] = os.environ if env is None else env
     errors: list[str] = []
 
@@ -137,22 +149,26 @@ def load_bootstrap_settings(env: Mapping[str, str] | None = None) -> Settings:
         value = source.get(name)
         return value.strip() if isinstance(value, str) else ""
 
+    def port_error(value_repr: str) -> str:
+        return translate(
+            "api.validation.bootstrap.port",
+            locale=locale,
+            default="env WEB_UI_PORT must be an integer between 1 and 65535, got {{value}}",
+            value=value_repr,
+        )
+
     port_raw = get("WEB_UI_PORT")
     web_ui_port = 8701
     if port_raw:
         try:
             parsed_port = int(port_raw)
         except ValueError:
-            errors.append(
-                f"env WEB_UI_PORT must be an integer between 1 and 65535, got {port_raw!r}"
-            )
+            errors.append(port_error(repr(port_raw)))
         else:
             if 1 <= parsed_port <= 65535:
                 web_ui_port = parsed_port
             else:
-                errors.append(
-                    f"env WEB_UI_PORT must be an integer between 1 and 65535, got {parsed_port!r}"
-                )
+                errors.append(port_error(repr(parsed_port)))
 
     encryption_key: str | None = None
     key_raw = get("USHERR_ENCRYPTION_KEY")
@@ -160,13 +176,26 @@ def load_bootstrap_settings(env: Mapping[str, str] | None = None) -> Settings:
         try:
             encryption_key = validate_key(key_raw)
         except SecretKeyError as exc:
-            errors.append(f"env USHERR_ENCRYPTION_KEY: {exc}")
+            errors.append(
+                translate(
+                    "api.validation.bootstrap.encryptionKey",
+                    locale=locale,
+                    default="env USHERR_ENCRYPTION_KEY: {{message}}",
+                    message=str(exc),
+                )
+            )
 
     data_dir = Path(get("DATA_DIR") or "/data")
     log_level = (get("LOG_LEVEL") or "INFO").upper()
     if log_level not in _LOG_LEVELS:
         errors.append(
-            f"env LOG_LEVEL must be one of {', '.join(sorted(_LOG_LEVELS))}, got {log_level!r}"
+            translate(
+                "api.validation.bootstrap.logLevel",
+                locale=locale,
+                default="env LOG_LEVEL must be one of {{levels}}, got {{value}}",
+                levels=", ".join(sorted(_LOG_LEVELS)),
+                value=repr(log_level),
+            )
         )
 
     if errors:

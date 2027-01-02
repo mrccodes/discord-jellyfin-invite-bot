@@ -1,54 +1,68 @@
 import { useEffect, useState } from "react";
 import { BookOpen, Languages, LayoutDashboard, Rocket, Settings as SettingsIcon } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { api } from "../api/client";
 import type { Permission, SystemStatus } from "../api/types";
 import { useSession } from "../state/SessionContext";
 import { errorToMessage } from "../utils/format";
+import { LanguageSelector } from "./LanguageSelector";
 import { useToast } from "./ToastProvider";
+
+type NavLabelKey =
+  | "nav.advanced"
+  | "nav.dashboard"
+  | "nav.discord"
+  | "nav.lifecycle"
+  | "nav.mediaStack"
+  | "nav.myAccount"
+  | "nav.security"
+  | "nav.setup"
+  | "nav.users"
+  | "nav.webhooks";
 
 interface NavItem {
   to: string;
-  label: string;
+  labelKey: NavLabelKey;
   end?: boolean;
   requireAny?: Permission[];
 }
 
 const SETUP_NAV_ITEM: NavItem = {
   to: "/setup",
-  label: "Setup",
+  labelKey: "nav.setup",
   requireAny: ["setup:manage"],
 };
 
 const DASHBOARD_NAV_ITEM: NavItem = {
   to: "/",
-  label: "Dashboard",
+  labelKey: "nav.dashboard",
   end: true,
   requireAny: ["settings:read"],
 };
 
 const SETTINGS_NAV_ITEMS: NavItem[] = [
-  { to: "/discord", label: "Discord", requireAny: ["settings:read"] },
-  { to: "/media", label: "Media Stack", requireAny: ["settings:read"] },
+  { to: "/discord", labelKey: "nav.discord", requireAny: ["settings:read"] },
+  { to: "/media", labelKey: "nav.mediaStack", requireAny: ["settings:read"] },
   {
     to: "/lifecycle",
-    label: "Onboarding & Lifecycle",
+    labelKey: "nav.lifecycle",
     requireAny: ["settings:read"],
   },
   {
     to: "/webhooks",
-    label: "Webhooks",
+    labelKey: "nav.webhooks",
     requireAny: ["webhooks:read", "webhooks:write"],
   },
   {
     to: "/security",
-    label: "Security",
+    labelKey: "nav.security",
     requireAny: ["settings:read", "security:reveal", "security:manage"],
   },
-  { to: "/users", label: "Users", requireAny: ["users:manage"] },
-  { to: "/account", label: "My account" },
-  { to: "/advanced", label: "Advanced", requireAny: ["settings:read"] },
+  { to: "/users", labelKey: "nav.users", requireAny: ["users:manage"] },
+  { to: "/account", labelKey: "nav.myAccount" },
+  { to: "/advanced", labelKey: "nav.advanced", requireAny: ["settings:read"] },
 ];
 
 const GITHUB_LINK = "https://github.com/mrccodes/usherr";
@@ -68,16 +82,32 @@ function GitHubIcon() {
   );
 }
 
-function encryptionLabel(status: SystemStatus | null): string {
-  if (!status?.encryption) return "Encryption unknown";
+type EncryptionLabelKey =
+  | "status.encryptionUnknown"
+  | "status.encryptionOn"
+  | "status.encryptionOff"
+  | "status.encryptionEnabled"
+  | "status.encryptionKeySet";
+
+interface EncryptionLabel {
+  key?: EncryptionLabelKey;
+  text?: string;
+}
+
+function encryptionLabel(status: SystemStatus | null): EncryptionLabel {
+  if (!status?.encryption) return { key: "status.encryptionUnknown" };
   if (typeof status.encryption === "boolean") {
-    return status.encryption ? "Encryption on" : "Encryption off";
+    return { key: status.encryption ? "status.encryptionOn" : "status.encryptionOff" };
   }
   if (typeof status.encryption === "string") {
-    return status.encryption;
+    return { text: status.encryption };
   }
-  if (status.encryption.enabled) return "Encryption enabled";
-  return status.encryption.key_configured ? "Encryption key set" : "Encryption off";
+  if (status.encryption.enabled) return { key: "status.encryptionEnabled" };
+  return {
+    key: status.encryption.key_configured
+      ? "status.encryptionKeySet"
+      : "status.encryptionOff",
+  };
 }
 
 function encryptionOn(status: SystemStatus | null): boolean {
@@ -102,6 +132,49 @@ function isSettingsPath(pathname: string): boolean {
 }
 
 export function Layout() {
+  const { t } = useTranslation("common");
+  const navLabel = (key: NavLabelKey): string => {
+    switch (key) {
+      case "nav.advanced":
+        return t("nav.advanced");
+      case "nav.dashboard":
+        return t("nav.dashboard");
+      case "nav.discord":
+        return t("nav.discord");
+      case "nav.lifecycle":
+        return t("nav.lifecycle");
+      case "nav.mediaStack":
+        return t("nav.mediaStack");
+      case "nav.myAccount":
+        return t("nav.myAccount");
+      case "nav.security":
+        return t("nav.security");
+      case "nav.setup":
+        return t("nav.setup");
+      case "nav.users":
+        return t("nav.users");
+      case "nav.webhooks":
+        return t("nav.webhooks");
+      default:
+        return key;
+    }
+  };
+  const encryptionLabelFor = (key: EncryptionLabelKey): string => {
+    switch (key) {
+      case "status.encryptionUnknown":
+        return t("status.encryptionUnknown");
+      case "status.encryptionOn":
+        return t("status.encryptionOn");
+      case "status.encryptionOff":
+        return t("status.encryptionOff");
+      case "status.encryptionEnabled":
+        return t("status.encryptionEnabled");
+      case "status.encryptionKeySet":
+        return t("status.encryptionKeySet");
+      default:
+        return key;
+    }
+  };
   const { session, error, refresh } = useSession();
   const { pushToast } = useToast();
   const location = useLocation();
@@ -164,17 +237,24 @@ export function Layout() {
   const settingsVisible = visibleSettingsItems.length > 0;
   const botRunning = Boolean(status?.bot_running);
   const botLabel = botRunning
-    ? "Bot running"
+    ? t("status.botRunning")
     : status?.bot_state
-      ? `Bot: ${status.bot_state}`
-      : "Bot offline";
+      ? t("status.botState", { state: status.bot_state })
+      : t("status.botOffline");
+  const encryption = encryptionLabel(status);
+  const encryptionText = encryption.key
+    ? encryptionLabelFor(encryption.key)
+    : (encryption.text ?? "");
 
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
-        Skip to content
+        {t("nav.skipToContent")}
       </a>
-      <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`} aria-label="Main navigation">
+      <aside
+        className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}
+        aria-label={t("nav.mainLabel")}
+      >
         <Link
           className="sidebar-brand"
           to="/"
@@ -195,7 +275,7 @@ export function Layout() {
           />
           <div>
             <strong>usherr</strong>
-            <span className="brand-sub">Media access, in order.</span>
+            <span className="brand-sub">{t("brand.tagline")}</span>
           </div>
         </Link>
         <nav className="sidebar-nav">
@@ -206,7 +286,7 @@ export function Layout() {
               onClick={() => setSidebarOpen(false)}
             >
               <Rocket size={18} className="nav-icon" aria-hidden="true" />
-              Setup
+              {navLabel(SETUP_NAV_ITEM.labelKey)}
             </NavLink>
           )}
           {dashboardVisible && (
@@ -217,7 +297,7 @@ export function Layout() {
               onClick={() => setSidebarOpen(false)}
             >
               <LayoutDashboard size={18} className="nav-icon" aria-hidden="true" />
-              Dashboard
+              {navLabel(DASHBOARD_NAV_ITEM.labelKey)}
             </NavLink>
           )}
           {settingsVisible && (
@@ -231,13 +311,13 @@ export function Layout() {
               >
                 <span className="nav-label">
                   <SettingsIcon size={18} className="nav-icon" aria-hidden="true" />
-                  Settings
+                  {t("nav.settings")}
                 </span>
                 <span className="nav-caret" aria-hidden="true" />
               </button>
               {settingsOpen && (
                 <div className="nav-subgroup" id="settings-subnav">
-                  <span className="nav-group-heading">Configuration</span>
+                  <span className="nav-group-heading">{t("nav.configuration")}</span>
                   {visibleSettingsItems.map((item) => (
                     <NavLink
                       key={item.to}
@@ -248,7 +328,7 @@ export function Layout() {
                       }
                       onClick={() => setSidebarOpen(false)}
                     >
-                      {item.label}
+                      {navLabel(item.labelKey)}
                     </NavLink>
                   ))}
                 </div>
@@ -261,7 +341,7 @@ export function Layout() {
             onClick={() => setSidebarOpen(false)}
           >
             <BookOpen size={18} className="nav-icon" aria-hidden="true" />
-            Documentation
+            {t("nav.documentation")}
           </NavLink>
           <NavLink
             to="/translate"
@@ -270,7 +350,7 @@ export function Layout() {
             onClick={() => setSidebarOpen(false)}
           >
             <Languages size={18} className="nav-icon" aria-hidden="true" />
-            Translate
+            {t("nav.translate")}
           </NavLink>
           <a
             className="nav-link nav-external"
@@ -286,7 +366,7 @@ export function Layout() {
         <div className="sidebar-footer">
           {session?.user && (
             <span className="user-hint">
-              Signed in as <strong>{session.user.username}</strong>
+              {t("nav.signedInAs")} <strong>{session.user.username}</strong>
             </span>
           )}
           {session?.authenticated && (
@@ -295,7 +375,7 @@ export function Layout() {
               className="btn btn-outline btn-small sidebar-signout"
               onClick={() => void signOut()}
             >
-              Sign out
+              {t("actions.signOut")}
             </button>
           )}
         </div>
@@ -306,31 +386,32 @@ export function Layout() {
           <button
             type="button"
             className="hamburger"
-            aria-label="Toggle navigation"
+            aria-label={t("nav.toggleNavigation")}
             onClick={() => setSidebarOpen((open) => !open)}
           >
-            Menu
+            {t("nav.menu")}
           </button>
           <div className="topbar-badges">
             <span className={`badge ${setupComplete ? "badge-success" : "badge-warn"}`}>
-              {setupComplete ? "Setup complete" : "Setup needed"}
+              {setupComplete ? t("status.setupComplete") : t("status.setupNeeded")}
             </span>
             <span className={`badge ${botRunning ? "badge-success" : "badge-muted"}`}>
               <span className={`status-dot ${botRunning ? "status-dot-on" : ""}`} aria-hidden="true" />
               {botLabel}
             </span>
             <span className={`badge ${encryptionOn(status) ? "badge-success" : "badge-warn"}`}>
-              {encryptionLabel(status)}
+              {encryptionText}
             </span>
           </div>
           <div className="topbar-actions">
+            <LanguageSelector />
             <button
               type="button"
               className="btn btn-ghost btn-small"
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              aria-label="Toggle color theme"
+              aria-label={t("theme.toggle")}
             >
-              {theme === "dark" ? "Light" : "Dark"}
+              {theme === "dark" ? t("theme.light") : t("theme.dark")}
             </button>
           </div>
         </header>
@@ -339,7 +420,7 @@ export function Layout() {
           <div className="banner banner-error" role="alert">
             <span>{error}</span>
             <button type="button" className="btn btn-secondary btn-small" onClick={() => void refresh()}>
-              Retry
+              {t("actions.retry")}
             </button>
           </div>
         )}

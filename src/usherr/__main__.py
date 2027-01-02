@@ -18,6 +18,7 @@ import discord
 from . import __version__
 from .clients.webhooks import hooks_from_rows_with_errors
 from .config import ConfigError, Settings, load_bootstrap_settings
+from .i18n import resolve_locale_tag, translate
 from .secrets import SecretStore
 from .settings_store import ConfigStore
 from .state import Repository
@@ -25,37 +26,65 @@ from .state import Repository
 log = logging.getLogger("usherr")
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def cli_locale() -> str:
+    """Resolve the CLI output locale from ``USHERR_LOCALE`` (falls back to ``en``).
+
+    CLI output is independent of the stored ``webui.default_locale`` and
+    ``discord.locale`` settings.
+    """
+    return resolve_locale_tag(os.environ.get("USHERR_LOCALE"))
+
+
+def _build_parser(locale: str = "en") -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="usherr",
-        description="usherr - Discord media access lifecycle bot",
+        description=translate(
+            "cli.parser.description",
+            locale=locale,
+            default="usherr - Discord media access lifecycle bot",
+        ),
     )
     parser.add_argument(
         "--version",
         action="store_true",
-        help="Print the usherr version and exit.",
+        help=translate(
+            "cli.parser.versionHelp",
+            locale=locale,
+            default="Print the usherr version and exit.",
+        ),
     )
     parser.add_argument(
         "--check-config",
         action="store_true",
-        help="Validate bootstrap env and database settings and exit.",
+        help=translate(
+            "cli.parser.checkConfigHelp",
+            locale=locale,
+            default="Validate bootstrap env and database settings and exit.",
+        ),
     )
     return parser
 
 
-def _print_config_errors(errors: Sequence[str]) -> None:
-    print("Configuration error:", file=sys.stderr)
+def _print_config_errors(errors: Sequence[str], locale: str = "en") -> None:
+    print(
+        translate(
+            "cli.configError.header",
+            locale=locale,
+            default="Configuration error:",
+        ),
+        file=sys.stderr,
+    )
     for error in errors:
         print(f" - {error}", file=sys.stderr)
 
 
-async def _initialize_store(bootstrap: Settings) -> Settings:
+async def _initialize_store(bootstrap: Settings, locale: str = "en") -> Settings:
     secrets = SecretStore(bootstrap.encryption_key)
     repo = Repository(bootstrap.state_path)
     await repo.initialize()
     try:
         store = ConfigStore(repo, secrets, env=os.environ)
-        return await store.initialize()
+        return await store.initialize(locale=locale)
     finally:
         await repo.close()
 
@@ -98,28 +127,41 @@ def _install_signal_handlers(runtime: Any, loop: asyncio.AbstractEventLoop) -> N
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
+    locale = cli_locale()
+    args = _build_parser(locale).parse_args(argv)
     if args.version:
         print(f"usherr {__version__}")
         return 0
 
     try:
-        bootstrap = load_bootstrap_settings()
+        bootstrap = load_bootstrap_settings(locale=locale)
     except ConfigError as exc:
-        _print_config_errors(exc.errors)
+        _print_config_errors(exc.errors, locale=locale)
         return 1
 
     if args.check_config:
         if not bootstrap.state_path.exists():
-            print("Configuration OK (setup incomplete — open the Web UI)")
+            print(
+                translate(
+                    "cli.checkConfig.setupIncomplete",
+                    locale=locale,
+                    default="Configuration OK (setup incomplete — open the Web UI)",
+                )
+            )
             return 0
         try:
-            settings = asyncio.run(_initialize_store(bootstrap))
+            settings = asyncio.run(_initialize_store(bootstrap, locale=locale))
             asyncio.run(_validate_db_webhooks(bootstrap, settings))
         except ConfigError as exc:
-            _print_config_errors(exc.errors)
+            _print_config_errors(exc.errors, locale=locale)
             return 1
-        print("Configuration OK")
+        print(
+            translate(
+                "cli.checkConfig.ok",
+                locale=locale,
+                default="Configuration OK",
+            )
+        )
         return 0
 
     from .logging_setup import configure_logging
@@ -130,9 +172,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     # startup path for backwards compatibility.
     if bootstrap.discord_token:
         try:
-            settings = asyncio.run(_initialize_store(bootstrap))
+            settings = asyncio.run(_initialize_store(bootstrap, locale=locale))
         except ConfigError as exc:
-            _print_config_errors(exc.errors)
+            _print_config_errors(exc.errors, locale=locale)
             return 1
         configure_logging(settings.log_level)
         log.info("usherr %s starting", __version__)
@@ -143,9 +185,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             bot.run(settings.discord_token, log_handler=None)
         except discord.PrivilegedIntentsRequired:
             print(
-                "Error: the Server Members Intent is required but is not enabled.\n"
-                "Enable it in the Discord Developer Portal → your application → Bot → "
-                "Privileged Gateway Intents → Server Members Intent, then restart usherr.",
+                translate(
+                    "cli.privilegedIntents.required",
+                    locale=locale,
+                    default=(
+                        "Error: the Server Members Intent is required but is not enabled.\n"
+                        "Enable it in the Discord Developer Portal → your application → Bot → "
+                        "Privileged Gateway Intents → Server Members Intent, then restart usherr."
+                    ),
+                ),
                 file=sys.stderr,
             )
             return 1

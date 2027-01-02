@@ -4,6 +4,47 @@ All notable changes to usherr are documented here. Versions follow `vX.Y.Z` git 
 the version is defined once in `src/usherr/__init__.py` (`__version__`), which
 `pyproject.toml` reads via hatchling.
 
+## Unreleased
+
+End-to-end localization infrastructure, workflow documentation, and the docs slug fix.
+
+### Added
+
+- **Web UI localization:** `i18next` + `react-i18next` with bundled JSON catalogs
+  (`frontend/src/i18n/locales/<tag>/`), synchronous init with English fallback,
+  locale detection/persistence (`usherr-locale`), an accessible language selector
+  (shown when more than one locale is found), `<html lang>`/`dir` and document-title
+  updates, locale-aware date/number/boolean formatting, and RTL-ready styles.
+- **Backend and Discord localization:** `src/usherr/i18n.py` plus JSON catalogs
+  (`src/usherr/locales/<tag>/`) for slash command descriptions, ephemeral bot replies,
+  DMs, admin notices, duration text, Web UI API labels/help/errors, setup and job
+  checks, and CLI output; `CatalogTranslator` for Discord command localization via
+  `discord_locales.json`; migration 4 adds nullable `users.locale`.
+- **Two independent language settings:** `webui.default_locale` (Web UI API prose,
+  overridden per request by `X-Usherr-Locale`) and `discord.locale` (bot DMs, admin
+  notices and bot prose). Automated DMs resolve the target's stored `users.locale` →
+  `discord.locale` → `en`; changing one setting never changes the other surface.
+- **Localized in-app docs:** `/api/docs` entries gained additive `lang`/`base` metadata;
+  the docs UI resolves `<slug>.<tag>.md`, groups localized docs under their base
+  section, falls back to English with a localized notice, and rewrites internal
+  `/docs/<base>` links to the active locale's slug. `translations.md` documents the
+  seven-area catalog map, settings behavior, identifier rules and two-tier validation;
+  the Translate page renders the catalog map and locale status from metadata.
+- **Translation tooling and CI:** `npm run i18n:check`, `i18n:report`,
+  `i18n:accept-review <tag>` and `i18n:extract`; `review-state.json` English-source
+  hash sidecars for drift detection; two-tier validation (hard errors fail CI, while
+  missing/empty/obsolete/changed-source keys are warnings with English fallback);
+  `npm run i18n:check` runs in CI and writes its report to `$GITHUB_STEP_SUMMARY`.
+- English is the only shipped locale; test-only fixtures live under
+  `frontend/src/test/fixtures/i18n/` and `tests/`.
+
+### Fixed
+
+- **Docs slug handling:** dotted BCP 47 localized doc slugs such as
+  `getting-started.de-DE` are accepted by the docs route validation and listed with
+  `lang`/`base` metadata, with section grouping by base slug and traversal protections
+  unchanged.
+
 ## v2.1.0 — 2026-12-31
 
 Non-breaking Web UI overhaul and session/accessibility hardening.

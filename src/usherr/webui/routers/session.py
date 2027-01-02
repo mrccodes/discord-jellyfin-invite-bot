@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
+from ...i18n import translate
 from ..auth import (
     COOKIE_NAME,
     BootstrapConflictError,
@@ -18,7 +19,7 @@ from ..auth import (
     verify_password,
 )
 from ..schemas import BootstrapRequest, LoginRequest, PasswordChangeRequest
-from . import get_runtime
+from . import get_runtime, request_locale
 
 log = logging.getLogger("usherr.webui.session")
 
@@ -71,13 +72,28 @@ async def bootstrap_admin(
     payload: BootstrapRequest, request: Request, response: Response
 ) -> dict[str, Any]:
     manager = _manager(request)
+    locale = request_locale(request)
     ip = _client_ip(request)
     if manager.login_rate_limited(ip):
-        raise HTTPException(status_code=429, detail="Too many failed attempts. Try again later.")
+        raise HTTPException(
+            status_code=429,
+            detail=translate(
+                "api.session.tooManyAttempts",
+                locale=locale,
+                default="Too many failed attempts. Try again later.",
+            ),
+        )
     try:
-        user = await manager.create_admin(payload.username, payload.password)
+        user = await manager.create_admin(payload.username, payload.password, locale=locale)
     except BootstrapConflictError as exc:
-        raise HTTPException(status_code=409, detail="Web UI is already bootstrapped") from exc
+        raise HTTPException(
+            status_code=409,
+            detail=translate(
+                "api.session.alreadyBootstrapped",
+                locale=locale,
+                default="Web UI is already bootstrapped",
+            ),
+        ) from exc
     except ValueError as exc:
         manager.record_login_failure(ip)
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -91,13 +107,28 @@ async def bootstrap_admin(
 @router.post("/auth/login")
 async def login(payload: LoginRequest, request: Request, response: Response) -> dict[str, Any]:
     manager = _manager(request)
+    locale = request_locale(request)
     ip = _client_ip(request)
     if manager.login_rate_limited(ip):
-        raise HTTPException(status_code=429, detail="Too many failed attempts. Try again later.")
+        raise HTTPException(
+            status_code=429,
+            detail=translate(
+                "api.session.tooManyAttempts",
+                locale=locale,
+                default="Too many failed attempts. Try again later.",
+            ),
+        )
     user = await manager.authenticate(payload.username, payload.password)
     if user is None:
         manager.record_login_failure(ip)
-        raise HTTPException(status_code=401, detail="Invalid username or password")
+        raise HTTPException(
+            status_code=401,
+            detail=translate(
+                "api.session.invalidCredentials",
+                locale=locale,
+                default="Invalid username or password",
+            ),
+        )
     manager.clear_login_failures(ip)
     sid, _csrf = await manager.create_session(int(user["id"]))
     manager.set_cookie(response, sid, secure=manager.needs_secure(request))
@@ -125,14 +156,22 @@ async def change_password(
     sid: str = Depends(require_csrf),
 ) -> dict[str, Any]:
     manager = _manager(request)
+    locale = request_locale(request)
     session = await require_auth(request)
     user_id = int(session["user_id"])
     raw_user = await manager.repo.get_webui_user(user_id)
     encoded = raw_user.get("password_hash") if raw_user is not None else None
     if not verify_password(payload.current_password, encoded if isinstance(encoded, str) else None):
-        raise HTTPException(status_code=401, detail="Current password is incorrect")
+        raise HTTPException(
+            status_code=401,
+            detail=translate(
+                "api.session.currentPasswordIncorrect",
+                locale=locale,
+                default="Current password is incorrect",
+            ),
+        )
     try:
-        new_password = validate_password(payload.new_password)
+        new_password = validate_password(payload.new_password, locale=locale)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     await manager.repo.update_webui_user(user_id, password_hash=hash_password(new_password))

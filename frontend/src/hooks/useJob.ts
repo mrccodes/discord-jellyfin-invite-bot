@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 
 import { api } from "../api/client";
 import type { JobRecord } from "../api/types";
+import { i18n } from "../i18n";
 import { sleep } from "../utils/format";
 
 const ACTIVE_STATUSES = new Set([
@@ -45,7 +46,10 @@ export function useJob(pollIntervalMs = 900): JobHandle {
       setJob(current);
     }
     if (current.error || FAILED_STATUSES.has(String(current.status))) {
-      throw new JobRunError(current.error || `Job ${current.kind} failed`, current);
+      throw new JobRunError(
+        current.error || i18n.t("common:job.failed", { kind: current.kind }),
+        current,
+      );
     }
     return current;
   }, [pollIntervalMs]);

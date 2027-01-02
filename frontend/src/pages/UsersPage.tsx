@@ -8,66 +8,73 @@ import {
   useState,
   type FormEvent,
 } from "react";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 
 import { api } from "../api/client";
 import type { Permission, User, UserPreset } from "../api/types";
 import { ChangePasswordCard } from "../components/ChangePasswordCard";
+import i18n, { getActiveLocale } from "../i18n";
 import { errorToMessage } from "../utils/format";
 
-const PERMISSIONS: Array<{ id: Permission; label: string; description: string }> = [
-  {
-    id: "settings:read",
-    label: "View settings",
-    description: "Read settings, status, logs and connection results.",
-  },
-  {
-    id: "settings:write",
-    label: "Edit settings",
-    description: "Change settings and run connection tests.",
-  },
-  {
-    id: "webhooks:read",
-    label: "View webhooks",
-    description: "Read webhooks and delivery history.",
-  },
-  {
-    id: "webhooks:write",
-    label: "Manage webhooks",
-    description: "Create, edit, delete, test and retry webhooks.",
-  },
-  {
-    id: "security:reveal",
-    label: "Reveal secrets",
-    description: "Reveal secret values and export configuration with secrets.",
-  },
-  {
-    id: "security:manage",
-    label: "Manage security",
-    description: "Apply encryption to stored secrets.",
-  },
-  {
-    id: "users:manage",
-    label: "Manage users",
-    description: "Create, edit and delete Web UI users.",
-  },
-  {
-    id: "setup:manage",
-    label: "Manage setup",
-    description: "Use the setup wizard and restart the bot.",
-  },
+const PERMISSIONS: Permission[] = [
+  "settings:read",
+  "settings:write",
+  "webhooks:read",
+  "webhooks:write",
+  "security:reveal",
+  "security:manage",
+  "users:manage",
+  "setup:manage",
 ];
 
-const ALL_PERMISSION_IDS = PERMISSIONS.map((permission) => permission.id);
+const ALL_PERMISSION_IDS = PERMISSIONS;
 
-function permissionLabel(permission: Permission): string {
-  return PERMISSIONS.find((entry) => entry.id === permission)?.label ?? permission;
+function permissionLabel(t: TFunction<"users">, permission: Permission): string {
+  switch (permission) {
+    case "settings:read":
+      return t("permissions.settings.read.label");
+    case "settings:write":
+      return t("permissions.settings.write.label");
+    case "webhooks:read":
+      return t("permissions.webhooks.read.label");
+    case "webhooks:write":
+      return t("permissions.webhooks.write.label");
+    case "security:reveal":
+      return t("permissions.security.reveal.label");
+    case "security:manage":
+      return t("permissions.security.manage.label");
+    case "users:manage":
+      return t("permissions.users.manage.label");
+    case "setup:manage":
+      return t("permissions.setup.manage.label");
+    default:
+      return permission;
+  }
 }
 
-const PRESETS: Array<{ id: UserPreset; label: string }> = [
-  { id: "read_only", label: "Read-only" },
-  { id: "operator", label: "Operator" },
-  { id: "custom", label: "Custom" },
-];
+function permissionDescription(t: TFunction<"users">, permission: Permission): string {
+  switch (permission) {
+    case "settings:read":
+      return t("permissions.settings.read.description");
+    case "settings:write":
+      return t("permissions.settings.write.description");
+    case "webhooks:read":
+      return t("permissions.webhooks.read.description");
+    case "webhooks:write":
+      return t("permissions.webhooks.write.description");
+    case "security:reveal":
+      return t("permissions.security.reveal.description");
+    case "security:manage":
+      return t("permissions.security.manage.description");
+    case "users:manage":
+      return t("permissions.users.manage.description");
+    case "setup:manage":
+      return t("permissions.setup.manage.description");
+    default:
+      return "";
+  }
+}
 
 const PRESET_PERMISSIONS: Record<Exclude<UserPreset, "custom">, Permission[]> = {
   read_only: ["settings:read", "webhooks:read"],
@@ -86,10 +93,13 @@ function permissionsForPreset(preset: UserPreset, current: Permission[]): Permis
 }
 
 function formatLastLogin(value?: string | null): string {
-  if (!value) return "Never";
+  if (!value) return i18n.t("users:lastLogin.never");
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
+  return new Intl.DateTimeFormat(getActiveLocale(), {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
 }
 
 function PermissionCheckboxes({
@@ -103,20 +113,21 @@ function PermissionCheckboxes({
   disabled?: boolean;
   onToggle: (permission: Permission, checked: boolean) => void;
 }) {
+  const { t } = useTranslation("users");
   return (
     <div className="permission-grid">
       {PERMISSIONS.map((permission) => (
-        <label key={permission.id} className="checkbox-row" htmlFor={`${idPrefix}-${permission.id}`}>
+        <label key={permission} className="checkbox-row" htmlFor={`${idPrefix}-${permission}`}>
           <input
-            id={`${idPrefix}-${permission.id}`}
+            id={`${idPrefix}-${permission}`}
             type="checkbox"
-            checked={selected.includes(permission.id)}
+            checked={selected.includes(permission)}
             disabled={disabled}
-            onChange={(event) => onToggle(permission.id, event.target.checked)}
+            onChange={(event) => onToggle(permission, event.target.checked)}
           />
           <span>
-            {permission.label} <code>{permission.id}</code>
-            <span className="help-text">{permission.description}</span>
+            {permissionLabel(t, permission)} <code>{permission}</code>
+            <span className="help-text">{permissionDescription(t, permission)}</span>
           </span>
         </label>
       ))}
@@ -125,6 +136,7 @@ function PermissionCheckboxes({
 }
 
 export default function UsersPage() {
+  const { t } = useTranslation("users");
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -149,6 +161,12 @@ export default function UsersPage() {
   const [togglingIds, setTogglingIds] = useState<number[]>([]);
   const togglingRef = useRef<Set<number>>(new Set());
     const triggerRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+
+  const presetOptions: Array<{ id: UserPreset; label: string }> = [
+    { id: "read_only", label: t("presets.readOnly") },
+    { id: "operator", label: t("presets.operator") },
+    { id: "custom", label: t("presets.custom") },
+  ];
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -230,11 +248,11 @@ export default function UsersPage() {
     setAddError(null);
     const cleanUsername = username.trim();
     if (!cleanUsername) {
-      setAddError("Enter a username.");
+      setAddError(t("validation.usernameRequired"));
       return;
     }
     if (password.length < 12) {
-      setAddError("Password must be at least 12 characters long.");
+      setAddError(t("validation.passwordMinLength"));
       return;
     }
     setAdding(true);
@@ -285,7 +303,7 @@ export default function UsersPage() {
   const saveEdit = async (user: User) => {
     setEditError(null);
     if (editPassword && editPassword.length < 12) {
-      setEditError("New password must be at least 12 characters long.");
+      setEditError(t("validation.newPasswordMinLength"));
       return;
     }
     setSavingEdit(true);
@@ -345,7 +363,9 @@ export default function UsersPage() {
     setOpenMenuId(null);
     if (
       typeof window !== "undefined" &&
-      !window.confirm(`Delete user "${user.username}"? This cannot be undone.`)
+      !window.confirm(
+        t("confirm.deleteUser", { username: user.username }),
+      )
     ) {
       return;
     }
@@ -362,11 +382,10 @@ export default function UsersPage() {
     <div className="page users-page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Access control</p>
-          <h1>Users</h1>
+          <p className="eyebrow">{t("page.eyebrow")}</p>
+          <h1>{t("page.title")}</h1>
           <p className="muted">
-            Create Web UI accounts and choose exactly what each restricted user can see or change.
-            Administrators always have every permission.
+            {t("page.description")}
           </p>
         </div>
       </div>
@@ -379,35 +398,35 @@ export default function UsersPage() {
             className="btn btn-secondary btn-small"
             onClick={() => void loadUsers()}
           >
-            Retry
+            {t("actions.retry")}
           </button>
         </div>
       )}
 
       <section className="card" aria-labelledby="users-list-heading">
-        <h2 id="users-list-heading">Accounts</h2>
+        <h2 id="users-list-heading">{t("list.heading")}</h2>
         {loading && users.length === 0 && (
           <div className="loading-row">
             <div className="spinner" aria-hidden="true" />
-            <span>Loading users…</span>
+            <span>{t("list.loading")}</span>
           </div>
         )}
         {!loading && users.length === 0 && !error && (
-          <p className="muted">No Web UI users found.</p>
+          <p className="muted">{t("list.empty")}</p>
         )}
         {users.length > 0 && (
           <div className="table-wrap users-table-wrap">
             <table className="table users-table">
-              <caption className="sr-only">Web UI user accounts</caption>
+              <caption className="sr-only">{t("list.caption")}</caption>
               <thead>
                 <tr>
-                  <th scope="col">Username</th>
-                  <th scope="col">Role</th>
-                  <th scope="col">Permissions</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Last login</th>
+                  <th scope="col">{t("list.columns.username")}</th>
+                  <th scope="col">{t("list.columns.role")}</th>
+                  <th scope="col">{t("list.columns.permissions")}</th>
+                  <th scope="col">{t("list.columns.status")}</th>
+                  <th scope="col">{t("list.columns.lastLogin")}</th>
                   <th scope="col" className="actions-cell">
-                    Actions
+                    {t("list.columns.actions")}
                   </th>
                 </tr>
               </thead>
@@ -425,29 +444,33 @@ export default function UsersPage() {
                           <span
                             className={`badge ${user.is_admin ? "badge-success" : "badge-muted"}`}
                           >
-                            {user.is_admin ? "Admin" : "Restricted"}
+                            {user.is_admin
+                              ? t("list.role.admin")
+                              : t("list.role.restricted")}
                           </span>
                         </td>
                         <td>
                           {user.is_admin ? (
-                            <span className="muted">All permissions</span>
+                            <span className="muted">{t("list.allPermissions")}</span>
                           ) : user.permissions.length > 0 ? (
                             <div className="chips permission-chips">
                               {user.permissions.map((permission) => (
                                 <span className="chip" key={permission} title={permission}>
-                                  {permissionLabel(permission)}
+                                  {permissionLabel(t, permission)}
                                 </span>
                               ))}
                             </div>
                           ) : (
-                            <span className="muted">None</span>
+                            <span className="muted">{t("list.none")}</span>
                           )}
                         </td>
                         <td>
                           <span
                             className={`badge ${user.disabled ? "badge-warn" : "badge-success"}`}
                           >
-                            {user.disabled ? "Disabled" : "Enabled"}
+                            {user.disabled
+                              ? t("list.status.disabled")
+                              : t("list.status.enabled")}
                           </span>
                         </td>
                         <td>{formatLastLogin(user.last_login_at)}</td>
@@ -459,7 +482,9 @@ export default function UsersPage() {
                               ref={(node) => {
                                 triggerRefs.current[user.id] = node;
                               }}
-                              aria-label={`Actions for ${user.username}`}
+                              aria-label={t("list.actionsFor", {
+                                username: user.username,
+                              })}
                               aria-expanded={menuOpen}
                               aria-controls={`user-actions-menu-${user.id}`}
                               onClick={() => openActionsMenu(user)}
@@ -481,7 +506,7 @@ export default function UsersPage() {
                                     editingId === user.id || togglingIds.length > 0
                                   }
                                 >
-                                  Edit
+                                  {t("actions.edit")}
                                 </button>
                                 <button
                                   type="button"
@@ -494,13 +519,15 @@ export default function UsersPage() {
                                   }
                                   title={
                                     editingId === user.id
-                                      ? "Close the editor first"
+                                      ? t("list.menuTitles.closeEditor")
                                       : lastAdmin
-                                        ? "Cannot disable the last active admin"
+                                        ? t("list.menuTitles.cannotDisableLastAdmin")
                                         : undefined
                                   }
                                 >
-                                  {user.disabled ? "Enable" : "Disable"}
+                                  {user.disabled
+                                    ? t("actions.enable")
+                                    : t("actions.disable")}
                                 </button>
                                 <button
                                   type="button"
@@ -509,13 +536,13 @@ export default function UsersPage() {
                                   disabled={lastAdmin || editingId === user.id}
                                   title={
                                     editingId === user.id
-                                      ? "Close the editor first"
+                                      ? t("list.menuTitles.closeEditor")
                                       : lastAdmin
-                                        ? "Cannot delete the last active admin"
+                                        ? t("list.menuTitles.cannotDeleteLastAdmin")
                                         : undefined
                                   }
                                 >
-                                  Delete
+                                  {t("actions.delete")}
                                 </button>
                               </div>,
                               document.body,
@@ -527,10 +554,12 @@ export default function UsersPage() {
                         <tr className="user-edit-row">
                           <td colSpan={6}>
                             <div className="user-edit-panel">
-                              <h3>Edit {user.username}</h3>
+                              <h3>
+                                {t("edit.title", { username: user.username })}
+                              </h3>
                               {user.is_admin ? (
                                 <p className="help-text">
-                                  Administrators have every permission.
+                                  {t("edit.adminAllPermissions")}
                                 </p>
                               ) : (
                                 <PermissionCheckboxes
@@ -552,11 +581,11 @@ export default function UsersPage() {
                                     onChange={(event) => setEditDisabled(event.target.checked)}
                                   />
                                   <span>
-                                    Disabled
+                                    {t("list.status.disabled")}
                                     <span className="help-text">
                                       {lastAdmin && !user.disabled
-                                        ? "The last active admin cannot be disabled."
-                                        : "Disabled users cannot sign in."}
+                                        ? t("edit.lastAdminDisabled")
+                                        : t("edit.disabledCannotSignIn")}
                                     </span>
                                   </span>
                                 </label>
@@ -566,7 +595,7 @@ export default function UsersPage() {
                                   className="setting-label"
                                   htmlFor={`edit-password-${user.id}`}
                                 >
-                                  New password (optional)
+                                  {t("edit.newPasswordLabel")}
                                 </label>
                                 <input
                                   id={`edit-password-${user.id}`}
@@ -576,7 +605,7 @@ export default function UsersPage() {
                                   onChange={(event) => setEditPassword(event.target.value)}
                                   autoComplete="new-password"
                                 />
-                                <p className="help-text">At least 12 characters.</p>
+                                <p className="help-text">{t("edit.passwordHelp")}</p>
                               </div>
                               {editError && (
                                 <p className="field-error" role="alert">
@@ -590,7 +619,9 @@ export default function UsersPage() {
                                   onClick={() => void saveEdit(user)}
                                   disabled={savingEdit}
                                 >
-                                  {savingEdit ? "Saving…" : "Save changes"}
+                                  {savingEdit
+                                    ? t("actions.saving")
+                                    : t("actions.saveChanges")}
                                 </button>
                                 <button
                                   type="button"
@@ -598,7 +629,7 @@ export default function UsersPage() {
                                   onClick={cancelEdit}
                                   disabled={savingEdit}
                                 >
-                                  Cancel
+                                  {t("actions.cancel")}
                                 </button>
                               </div>
                             </div>
@@ -616,15 +647,14 @@ export default function UsersPage() {
 
       <div className="grid grid-two">
         <section className="card" aria-labelledby="add-user-heading">
-          <h2 id="add-user-heading">Add user</h2>
+          <h2 id="add-user-heading">{t("add.heading")}</h2>
           <p className="muted">
-            Restricted users never have administrator access. Pick a preset or tick individual
-            permissions.
+            {t("add.description")}
           </p>
           <form className="user-add-form" onSubmit={(event) => void submitAdd(event)}>
             <div className="field">
               <label className="setting-label" htmlFor="new-user-username">
-                Username
+                {t("fields.username")}
               </label>
               <input
                 id="new-user-username"
@@ -634,11 +664,11 @@ export default function UsersPage() {
                 onChange={(event) => setUsername(event.target.value)}
                 autoComplete="off"
               />
-              <p className="help-text">2–32 characters: letters, digits, ".", "_" or "-".</p>
+              <p className="help-text">{t("add.usernameHelp")}</p>
             </div>
             <div className="field">
               <label className="setting-label" htmlFor="new-user-password">
-                Password
+                {t("fields.password")}
               </label>
               <input
                 id="new-user-password"
@@ -648,12 +678,12 @@ export default function UsersPage() {
                 onChange={(event) => setPassword(event.target.value)}
                 autoComplete="new-password"
               />
-              <p className="help-text">At least 12 characters.</p>
+              <p className="help-text">{t("edit.passwordHelp")}</p>
             </div>
             <div className="field">
-              <span className="setting-label">Permission presets</span>
+              <span className="setting-label">{t("add.permissionPresets")}</span>
               <div className="button-row">
-                {PRESETS.map((option) => (
+                {presetOptions.map((option) => (
                   <button
                     key={option.id}
                     type="button"
@@ -680,7 +710,7 @@ export default function UsersPage() {
             )}
             <div className="button-row">
               <button type="submit" className="btn btn-primary" disabled={adding}>
-                {adding ? "Adding…" : "Add user"}
+                {adding ? t("add.adding") : t("add.submit")}
               </button>
             </div>
           </form>

@@ -16,6 +16,7 @@ from ..clients.http import ApiError, http_json
 from ..clients.questorr import QuestorrClient
 from ..clients.wizarr import WizarrClient
 from ..config import Settings
+from ..i18n import translate
 
 log = logging.getLogger("usherr.webui.jobs")
 
@@ -44,6 +45,7 @@ async def _discord_get_json(
     url: str,
     headers: dict[str, str],
     timeout: aiohttp.ClientTimeout,
+    locale: str = "en",
 ) -> tuple[int, Any, str | None]:
     """GET a Discord REST endpoint and decode JSON, returning errors as text."""
     try:
@@ -57,7 +59,15 @@ async def _discord_get_json(
     try:
         return status, json.loads(text), None
     except ValueError:
-        return status, None, "Discord API returned invalid JSON"
+        return (
+            status,
+            None,
+            translate(
+                "api.jobs.discord.invalidJson",
+                locale=locale,
+                default="Discord API returned invalid JSON",
+            ),
+        )
 
 
 def _normalize_id_name(items: Any, kind: str) -> list[dict[str, Any]]:
@@ -96,20 +106,24 @@ class JobManager:
         self._jobs: dict[str, dict[str, Any]] = {}
         self._tasks: set[asyncio.Task[None]] = set()
 
-    async def submit(self, kind: str, target: Any = None) -> str:
+    async def submit(self, kind: str, target: Any = None, *, locale: str = "en") -> str:
         if kind not in JOB_KINDS:
             raise ValueError(f"unknown job kind: {kind}")
+        locale = locale or "en"
         job_id = f"job_{uuid4().hex}"
         self._jobs[job_id] = {
             "id": job_id,
             "kind": kind,
             "target": target,
+            "locale": locale,
             "status": "queued",
             "progress": 0,
             "result": None,
             "error": None,
         }
-        task = asyncio.create_task(self._run(job_id, kind, target), name=f"usherr-job-{kind}")
+        task = asyncio.create_task(
+            self._run(job_id, kind, target, locale), name=f"usherr-job-{kind}"
+        )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return job_id
@@ -140,14 +154,21 @@ class JobManager:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks.clear()
 
-    async def _run(self, job_id: str, kind: str, target: Any) -> None:
+    async def _run(self, job_id: str, kind: str, target: Any, locale: str) -> None:
         record = self._jobs[job_id]
         record["status"] = "running"
         record["progress"] = 5
         try:
-            result = await asyncio.wait_for(self._execute(kind, target), timeout=self.timeout)
+            result = await asyncio.wait_for(
+                self._execute(kind, target, locale), timeout=self.timeout
+            )
         except TimeoutError:
-            error = f"job timed out after {self.timeout:g}s"
+            error = translate(
+                "api.jobs.timedOut",
+                locale=locale,
+                default="job timed out after {{timeout}}s",
+                timeout=f"{self.timeout:g}",
+            )
             record["status"] = "failed"
             record["error"] = error
             record["result"] = {"ok": False, "error": error}
@@ -155,7 +176,11 @@ class JobManager:
             return
         except asyncio.CancelledError:
             record["status"] = "failed"
-            record["error"] = "job cancelled"
+            record["error"] = translate(
+                "api.jobs.cancelled",
+                locale=locale,
+                default="job cancelled",
+            )
             raise
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
@@ -168,7 +193,11 @@ class JobManager:
         record["result"] = result
         record["progress"] = 100
         if isinstance(result, dict) and result.get("ok") is False:
-            message = result.get("error") or result.get("detail") or "job failed"
+            message = (
+                result.get("error")
+                or result.get("detail")
+                or translate("api.jobs.failed", locale=locale, default="job failed")
+            )
             record["status"] = "failed"
             record["error"] = str(message)
         else:
@@ -190,38 +219,45 @@ class JobManager:
         session: aiohttp.ClientSession = self.runtime.session
         return session
 
-    async def _execute(self, kind: str, target: Any) -> dict[str, Any]:
+    async def _execute(self, kind: str, target: Any, locale: str) -> dict[str, Any]:
         if kind in ("test_discord", "check_discord_guild"):
-            return await self._check_discord_guild()
+            return await self._check_discord_guild(locale)
         if kind == "test_wizarr":
             return await self._test_wizarr()
         if kind == "discover_wizarr_servers":
-            return await self._discover_wizarr()
+            return await self._discover_wizarr(locale)
         if kind == "test_jellyfin":
-            return await self._test_jellyfin()
+            return await self._test_jellyfin(locale)
         if kind == "test_seerr":
             return await self._test_seerr()
         if kind == "test_questorr":
             return await self._test_questorr()
         if kind == "test_webhook":
-            return await self._test_webhook(target)
+            return await self._test_webhook(target, locale)
         if kind == "apply_encryption":
-            return await self._apply_encryption()
+            return await self._apply_encryption(locale)
         raise ValueError(f"unknown job kind: {kind}")
 
-    async def _check_discord_guild(self) -> dict[str, Any]:
+    async def _check_discord_guild(self, locale: str = "en") -> dict[str, Any]:
+        locale = locale or "en"
         settings = await self._settings()
         token = (settings.discord_token or "").strip()
+        token_label = translate("api.jobs.discord.tokenLabel", locale=locale, default="Bot token")
+        token_missing = translate(
+            "api.jobs.discord.tokenMissing",
+            locale=locale,
+            default="Discord token is not configured",
+        )
         if not token:
             return {
                 "ok": False,
-                "error": "Discord token is not configured",
+                "error": token_missing,
                 "invite_url": None,
                 "checks": [
                     {
-                        "label": "Bot token",
+                        "label": token_label,
                         "ok": False,
-                        "detail": "Discord token is not configured",
+                        "detail": token_missing,
                     }
                 ],
             }
@@ -231,50 +267,73 @@ class JobManager:
         checks: list[dict[str, Any]] = []
 
         status, me, parse_error = await _discord_get_json(
-            session, _DISCORD_ME_URL, headers, timeout
+            session, _DISCORD_ME_URL, headers, timeout, locale=locale
         )
         if status == 401:
             return {
                 "ok": False,
-                "error": (
-                    "Invalid Discord bot token (401 Unauthorized): copy a fresh token from "
-                    "Discord Developer Portal -> your app -> Bot -> Reset Token and paste it "
-                    "in Setup -> Discord."
+                "error": translate(
+                    "api.jobs.discord.invalidToken",
+                    locale=locale,
+                    default=(
+                        "Invalid Discord bot token (401 Unauthorized): copy a fresh token from "
+                        "Discord Developer Portal -> your app -> Bot -> Reset Token and paste it "
+                        "in Setup -> Discord."
+                    ),
                 ),
                 "invite_url": None,
                 "checks": [
                     {
-                        "label": "Bot token",
+                        "label": token_label,
                         "ok": False,
-                        "detail": "Discord rejected the token (401 Unauthorized).",
+                        "detail": translate(
+                            "api.jobs.discord.rejectedToken",
+                            locale=locale,
+                            default="Discord rejected the token (401 Unauthorized).",
+                        ),
                     }
                 ],
             }
         if status != 200:
-            detail = parse_error or f"Discord API HTTP {status}"
+            detail = parse_error or translate(
+                "api.jobs.discord.apiHttp",
+                locale=locale,
+                default="Discord API HTTP {{status}}",
+                status=status,
+            )
             return {
                 "ok": False,
-                "error": f"Could not verify Discord bot token: {detail}",
+                "error": translate(
+                    "api.jobs.discord.verifyTokenFailed",
+                    locale=locale,
+                    default="Could not verify Discord bot token: {{detail}}",
+                    detail=detail,
+                ),
                 "invite_url": None,
-                "checks": [{"label": "Bot token", "ok": False, "detail": detail}],
+                "checks": [{"label": token_label, "ok": False, "detail": detail}],
             }
         if parse_error is not None:
             return {
                 "ok": False,
                 "error": parse_error,
                 "invite_url": None,
-                "checks": [{"label": "Bot token", "ok": False, "detail": parse_error}],
+                "checks": [{"label": token_label, "ok": False, "detail": parse_error}],
             }
         if not isinstance(me, dict) or not me.get("id"):
+            unexpected = translate(
+                "api.jobs.discord.unexpectedResponse",
+                locale=locale,
+                default="unexpected Discord API response",
+            )
             return {
                 "ok": False,
-                "error": "unexpected Discord API response",
+                "error": unexpected,
                 "invite_url": None,
                 "checks": [
                     {
-                        "label": "Bot token",
+                        "label": token_label,
                         "ok": False,
-                        "detail": "unexpected Discord API response",
+                        "detail": unexpected,
                     }
                 ],
             }
@@ -283,14 +342,21 @@ class JobManager:
         username = me.get("username")
         checks.append(
             {
-                "label": "Bot token",
+                "label": token_label,
                 "ok": True,
-                "detail": f"Authenticated as {username or 'bot'} ({bot_id}).",
+                "detail": translate(
+                    "api.jobs.discord.authenticated",
+                    locale=locale,
+                    default="Authenticated as {{username}} ({{id}}).",
+                    username=username or "bot",
+                    id=bot_id,
+                ),
             }
         )
 
         legacy_channels = getattr(settings, "legacy_hide_channels", ()) or ()
         legacy_hiding = bool(legacy_channels)
+        # Discord's own English permission names are technical identifiers.
         required_flags: list[tuple[str, str]] = [
             ("view_channel", "View Channels"),
             ("send_messages", "Send Messages"),
@@ -316,14 +382,27 @@ class JobManager:
             }
         )
 
+        guild_access_label = translate(
+            "api.jobs.discord.guildAccessLabel",
+            locale=locale,
+            default="Guild membership/access",
+        )
         guild_id = getattr(settings, "guild_id", None)
         if guild_id is None:
             checks.append(
                 {
-                    "label": "Guild configuration",
+                    "label": translate(
+                        "api.jobs.discord.guildConfigLabel",
+                        locale=locale,
+                        default="Guild configuration",
+                    ),
                     "ok": True,
-                    "detail": (
-                        "No guild ID configured; slash commands sync globally (up to 1 hour)."
+                    "detail": translate(
+                        "api.jobs.discord.noGuild",
+                        locale=locale,
+                        default=(
+                            "No guild ID configured; slash commands sync globally (up to 1 hour)."
+                        ),
                     ),
                 }
             )
@@ -343,24 +422,36 @@ class JobManager:
             f"{_DISCORD_API_BASE}/guilds/{guild_id_text}",
             headers,
             timeout,
+            locale=locale,
         )
         if status in (403, 404):
             checks.append(
                 {
-                    "label": "Guild membership/access",
+                    "label": guild_access_label,
                     "ok": False,
-                    "detail": (
-                        f"Discord returned HTTP {status} (Missing Access / 50001) for guild "
-                        f"{guild_id_text}; the bot is not in the guild or lacks access."
+                    "detail": translate(
+                        "api.jobs.discord.guildAccessDetail",
+                        locale=locale,
+                        default=(
+                            "Discord returned HTTP {{status}} (Missing Access / 50001) for guild "
+                            "{{guild}}; the bot is not in the guild or lacks access."
+                        ),
+                        status=status,
+                        guild=guild_id_text,
                     ),
                 }
             )
             return {
                 "ok": False,
-                "error": (
-                    f"Discord returned Missing Access (50001): the bot is not in guild "
-                    f"{guild_id_text} or lacks access. Invite it using the link below with "
-                    "both `bot` and `applications.commands` scopes."
+                "error": translate(
+                    "api.jobs.discord.missingAccessError",
+                    locale=locale,
+                    default=(
+                        "Discord returned Missing Access (50001): the bot is not in guild "
+                        "{{guild}} or lacks access. Invite it using the link below with "
+                        "both `bot` and `applications.commands` scopes."
+                    ),
+                    guild=guild_id_text,
                 ),
                 "invite_url": invite_url,
                 "guild_id": guild_id,
@@ -368,39 +459,82 @@ class JobManager:
                 "checks": checks,
             }
         if status != 200 or parse_error is not None:
-            detail = parse_error or f"Discord API HTTP {status} checking guild {guild_id_text}"
-            checks.append({"label": "Guild membership/access", "ok": False, "detail": detail})
+            detail = parse_error or translate(
+                "api.jobs.discord.guildHttpError",
+                locale=locale,
+                default="Discord API HTTP {{status}} checking guild {{guild}}",
+                status=status,
+                guild=guild_id_text,
+            )
+            checks.append({"label": guild_access_label, "ok": False, "detail": detail})
             return {
                 "ok": False,
-                "error": f"Could not verify guild access: {detail}",
+                "error": translate(
+                    "api.jobs.discord.verifyGuildFailed",
+                    locale=locale,
+                    default="Could not verify guild access: {{detail}}",
+                    detail=detail,
+                ),
                 "invite_url": invite_url,
                 "guild_id": guild_id,
                 "permissions": invite_permissions_value,
                 "checks": checks,
             }
         guild_name = guild.get("name") if isinstance(guild, dict) else None
-        guild_detail = f"Bot has access to guild {guild_id_text}"
         if guild_name:
-            guild_detail = f"{guild_detail} ({guild_name})"
-        checks.append({"label": "Guild membership/access", "ok": True, "detail": guild_detail})
+            guild_detail = translate(
+                "api.jobs.discord.guildAccessOkNamed",
+                locale=locale,
+                default="Bot has access to guild {{guild}} ({{name}})",
+                guild=guild_id_text,
+                name=guild_name,
+            )
+        else:
+            guild_detail = translate(
+                "api.jobs.discord.guildAccessOk",
+                locale=locale,
+                default="Bot has access to guild {{guild}}",
+                guild=guild_id_text,
+            )
+        checks.append({"label": guild_access_label, "ok": True, "detail": guild_detail})
 
         member_url = f"{_DISCORD_API_BASE}/guilds/{guild_id_text}/members/@me"
         member_status, member, member_error = await _discord_get_json(
-            session, member_url, headers, timeout
+            session, member_url, headers, timeout, locale=locale
         )
         if member_status != 200:
             fallback_url = f"{_DISCORD_API_BASE}/guilds/{guild_id_text}/members/{bot_id}"
             member_status, member, member_error = await _discord_get_json(
-                session, fallback_url, headers, timeout
+                session, fallback_url, headers, timeout, locale=locale
             )
         if member_status != 200 or member_error is not None or not isinstance(member, dict):
-            detail = member_error or (
-                f"Discord API HTTP {member_status} reading bot member in guild {guild_id_text}"
+            detail = member_error or translate(
+                "api.jobs.discord.memberHttpError",
+                locale=locale,
+                default="Discord API HTTP {{status}} reading bot member in guild {{guild}}",
+                status=member_status,
+                guild=guild_id_text,
             )
-            checks.append({"label": "Guild member lookup", "ok": False, "detail": detail})
+            checks.append(
+                {
+                    "label": translate(
+                        "api.jobs.discord.guildMemberLookupLabel",
+                        locale=locale,
+                        default="Guild member lookup",
+                    ),
+                    "ok": False,
+                    "detail": detail,
+                }
+            )
             return {
                 "ok": False,
-                "error": f"Could not read bot permissions in guild {guild_id_text}: {detail}",
+                "error": translate(
+                    "api.jobs.discord.readPermissionsFailed",
+                    locale=locale,
+                    default="Could not read bot permissions in guild {{guild}}: {{detail}}",
+                    guild=guild_id_text,
+                    detail=detail,
+                ),
                 "invite_url": invite_url,
                 "guild_id": guild_id,
                 "permissions": invite_permissions_value,
@@ -425,11 +559,19 @@ class JobManager:
 
         checks.append(
             {
-                "label": "applications.commands scope",
+                "label": translate(
+                    "api.jobs.discord.scopeLabel",
+                    locale=locale,
+                    default="applications.commands scope",
+                ),
                 "ok": True,
-                "detail": (
-                    "Ensure bot + applications.commands were selected when inviting; "
-                    "re-invite with the link below if slash-command sync fails with 50001"
+                "detail": translate(
+                    "api.jobs.discord.scopeDetail",
+                    locale=locale,
+                    default=(
+                        "Ensure bot + applications.commands were selected when inviting; "
+                        "re-invite with the link below if slash-command sync fails with 50001"
+                    ),
                 ),
             }
         )
@@ -438,9 +580,24 @@ class JobManager:
             granted = is_admin or bool(getattr(effective, attr, False))
             checks.append(
                 {
-                    "label": f"Permission: {label}",
+                    "label": translate(
+                        "api.jobs.discord.permissionLabel",
+                        locale=locale,
+                        default="Permission: {{name}}",
+                        name=label,
+                    ),
                     "ok": granted,
-                    "detail": "Granted" if granted else "Missing in guild permissions",
+                    "detail": translate(
+                        "api.jobs.discord.granted",
+                        locale=locale,
+                        default="Granted",
+                    )
+                    if granted
+                    else translate(
+                        "api.jobs.discord.missingGuildPermissions",
+                        locale=locale,
+                        default="Missing in guild permissions",
+                    ),
                 }
             )
             if not granted:
@@ -459,11 +616,17 @@ class JobManager:
         if missing:
             missing_text = ", ".join(missing)
             result["missing_permissions"] = missing
-            result["error"] = (
-                f"Bot is missing required permissions in guild {guild_id_text}: "
-                f"{missing_text}. Re-invite the bot using the link below with both "
-                "`bot` and `applications.commands` scopes, or grant the permissions to the "
-                "bot's role."
+            result["error"] = translate(
+                "api.jobs.discord.missingPermissionsError",
+                locale=locale,
+                default=(
+                    "Bot is missing required permissions in guild {{guild}}: "
+                    "{{permissions}}. Re-invite the bot using the link below with both "
+                    "`bot` and `applications.commands` scopes, or grant the permissions to "
+                    "the bot's role."
+                ),
+                guild=guild_id_text,
+                permissions=missing_text,
             )
         return result
 
@@ -473,14 +636,19 @@ class JobManager:
         invitations = await client.list_invitations()
         return {"ok": True, "invitation_count": len(invitations)}
 
-    async def _discover_wizarr(self) -> dict[str, Any]:
+    async def _discover_wizarr(self, locale: str = "en") -> dict[str, Any]:
+        locale = locale or "en"
         settings = await self._settings()
         base = (settings.wizarr_url or "").strip()
         api_key = (settings.wizarr_api_key or "").strip()
         if not base or not api_key:
             return {
                 "ok": False,
-                "error": "Wizarr URL and API key must be configured and tested first.",
+                "error": translate(
+                    "api.jobs.wizarr.notConfigured",
+                    locale=locale,
+                    default="Wizarr URL and API key must be configured and tested first.",
+                ),
             }
         session = self._session()
         headers = {"X-API-Key": api_key}
@@ -490,22 +658,46 @@ class JobManager:
                 session, "GET", f"{base}/api/libraries", headers=headers
             )
         except ApiError as exc:
-            return {"ok": False, "error": f"Wizarr discovery failed: {exc}"}
+            return {
+                "ok": False,
+                "error": translate(
+                    "api.jobs.wizarr.discoveryFailed",
+                    locale=locale,
+                    default="Wizarr discovery failed: {{error}}",
+                    error=str(exc),
+                ),
+            }
         except Exception as exc:
-            return {"ok": False, "error": f"Wizarr discovery failed: {exc}"}
+            return {
+                "ok": False,
+                "error": translate(
+                    "api.jobs.wizarr.discoveryFailed",
+                    locale=locale,
+                    default="Wizarr discovery failed: {{error}}",
+                    error=str(exc),
+                ),
+            }
         return {
             "ok": True,
             "servers": _normalize_id_name(servers_data, "servers"),
             "libraries": _normalize_id_name(libraries_data, "libraries"),
         }
 
-    async def _test_jellyfin(self) -> dict[str, Any]:
+    async def _test_jellyfin(self, locale: str = "en") -> dict[str, Any]:
+        locale = locale or "en"
         settings = await self._settings()
         session = self._session()
         headers = {"Authorization": f'MediaBrowser Token="{settings.jellyfin_api_key}"'}
         users = await http_json(session, "GET", f"{settings.jellyfin_url}/Users", headers=headers)
         if not isinstance(users, list):
-            raise ApiError(f"unexpected Jellyfin /Users response: {str(users)[:200]}")
+            raise ApiError(
+                translate(
+                    "api.jobs.jellyfin.unexpectedResponse",
+                    locale=locale,
+                    default="unexpected Jellyfin /Users response: {{response}}",
+                    response=str(users)[:200],
+                )
+            )
         return {"ok": True, "user_count": len(users)}
 
     async def _test_seerr(self) -> dict[str, Any]:
@@ -521,9 +713,16 @@ class JobManager:
         users = await client.seerr_users()
         return {"ok": True, "user_count": len(users)}
 
-    async def _resolve_hook_name(self, target: Any) -> str:
+    async def _resolve_hook_name(self, target: Any, locale: str = "en") -> str:
+        locale = locale or "en"
         if target is None:
-            raise ValueError("webhook target is required")
+            raise ValueError(
+                translate(
+                    "api.jobs.webhook.targetRequired",
+                    locale=locale,
+                    default="webhook target is required",
+                )
+            )
         if isinstance(target, str) and not target.strip().isdigit():
             return target.strip()
         raw = str(target).strip()
@@ -538,18 +737,34 @@ class JobManager:
                 return str(row["name"])
         return raw
 
-    async def _test_webhook(self, target: Any) -> dict[str, Any]:
-        name = await self._resolve_hook_name(target)
+    async def _test_webhook(self, target: Any, locale: str = "en") -> dict[str, Any]:
+        locale = locale or "en"
+        name = await self._resolve_hook_name(target, locale=locale)
         webhooks = self.runtime.webhooks
         if webhooks is None:
-            return {"ok": False, "detail": "webhook service is not available"}
+            return {
+                "ok": False,
+                "detail": translate(
+                    "api.jobs.webhook.serviceUnavailable",
+                    locale=locale,
+                    default="webhook service is not available",
+                ),
+            }
         ok, detail = await webhooks.send_test_event(name)
         return {"ok": bool(ok), "detail": detail}
 
-    async def _apply_encryption(self) -> dict[str, Any]:
+    async def _apply_encryption(self, locale: str = "en") -> dict[str, Any]:
+        locale = locale or "en"
         config_store = self.runtime.config_store
         if config_store is None:
-            return {"ok": False, "error": "configuration store is not available"}
+            return {
+                "ok": False,
+                "error": translate(
+                    "api.jobs.storeUnavailable",
+                    locale=locale,
+                    default="configuration store is not available",
+                ),
+            }
         count = await config_store.enable_encryption()
         return {"ok": True, "encrypted_count": count}
 

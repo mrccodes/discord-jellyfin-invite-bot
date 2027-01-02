@@ -9,6 +9,7 @@ from typing import Any, Protocol
 
 import discord
 
+from .i18n import translate
 from .models import RelayFile
 
 log = logging.getLogger("usherr.notifications")
@@ -52,6 +53,12 @@ class DiscordNotifier:
     @property
     def settings(self) -> Any:
         return self.bot.settings
+
+    def _admin_locale(self) -> str | None:
+        value = getattr(self.settings, "discord_locale", None)
+        if isinstance(value, str) and value.strip():
+            return value
+        return None
 
     def _resolve_guild(self) -> Any:
         guild = None
@@ -152,10 +159,15 @@ class DiscordNotifier:
                 getattr(channel, "name", "?"),
                 uid,
             )
+            locale = self._admin_locale()
             await self.notify_admin(
-                f"⚠️ Could not hide <#{channel_id}> from <@{uid}>: give the bot "
-                "`Manage Channels` on that channel and make sure the bot's role is above the "
-                "member's highest role."
+                translate(
+                    "bot.notifications.admin.hide_channel_failed",
+                    locale=locale,
+                    fallback_locale=locale,
+                    channel_id=channel_id,
+                    uid=uid,
+                )
             )
             return False
         except discord.HTTPException as exc:
@@ -191,7 +203,16 @@ class DiscordNotifier:
             return False
         except discord.HTTPException as exc:
             log.warning("role swap: could not fetch member %s: %s", discord_id, exc)
-            await self.notify_admin(f"⚠️ Could not swap onboarding roles for <@{uid}>: {exc}")
+            locale = self._admin_locale()
+            await self.notify_admin(
+                translate(
+                    "bot.notifications.admin.swap_failed",
+                    locale=locale,
+                    fallback_locale=locale,
+                    uid=uid,
+                    error=exc,
+                )
+            )
             return False
         if member is None:
             return False
@@ -203,7 +224,16 @@ class DiscordNotifier:
                 roles = await guild.fetch_roles()
             except discord.HTTPException as exc:
                 log.warning("role swap: could not fetch roles: %s", exc)
-                await self.notify_admin(f"⚠️ Could not swap onboarding roles for <@{uid}>: {exc}")
+                locale = self._admin_locale()
+                await self.notify_admin(
+                    translate(
+                        "bot.notifications.admin.swap_failed",
+                        locale=locale,
+                        fallback_locale=locale,
+                        uid=uid,
+                        error=exc,
+                    )
+                )
                 return False
             member_role = next((r for r in roles if getattr(r, "id", None) == member_role_id), None)
         if member_role is None:
@@ -212,8 +242,14 @@ class DiscordNotifier:
                 member_role_id,
                 getattr(guild, "id", "?"),
             )
+            locale = self._admin_locale()
             await self.notify_admin(
-                f"⚠️ Member role id {member_role_id} does not exist in the server."
+                translate(
+                    "bot.notifications.admin.member_role_missing",
+                    locale=locale,
+                    fallback_locale=locale,
+                    role_id=member_role_id,
+                )
             )
             return False
 
@@ -247,17 +283,30 @@ class DiscordNotifier:
                 "missing permission to swap roles for %s (need Manage Roles + role hierarchy)",
                 uid,
             )
+            locale = self._admin_locale()
             await self.notify_admin(
-                f"⚠️ Could not swap onboarding roles for <@{uid}>: give the bot "
-                "`Manage Roles` and make sure its role is above the onboarding and "
-                "member roles."
+                translate(
+                    "bot.notifications.admin.swap_forbidden",
+                    locale=locale,
+                    fallback_locale=locale,
+                    uid=uid,
+                )
             )
             return False
         except discord.NotFound:
             return False
         except discord.HTTPException as exc:
             log.warning("role swap failed for %s: %s", discord_id, exc)
-            await self.notify_admin(f"⚠️ Could not swap onboarding roles for <@{uid}>: {exc}")
+            locale = self._admin_locale()
+            await self.notify_admin(
+                translate(
+                    "bot.notifications.admin.swap_failed",
+                    locale=locale,
+                    fallback_locale=locale,
+                    uid=uid,
+                    error=exc,
+                )
+            )
             return False
         return changed
 
@@ -297,8 +346,14 @@ class DiscordNotifier:
             log.warning(
                 "default role id %s not found in guild %s", role_id, getattr(guild, "id", "?")
             )
+            locale = self._admin_locale()
             await self.notify_admin(
-                f"⚠️ `USER_DEFAULT_DISCORD_ROLE_ID` {role_id} does not exist in the server."
+                translate(
+                    "bot.notifications.admin.default_role_missing",
+                    locale=locale,
+                    fallback_locale=locale,
+                    role_id=role_id,
+                )
             )
             return False
         if any(r.id == role.id for r in getattr(member, "roles", [])):
@@ -313,9 +368,15 @@ class DiscordNotifier:
                 role_name,
                 uid,
             )
+            locale = self._admin_locale()
             await self.notify_admin(
-                f"⚠️ Could not give default role `{role_name}` to <@{uid}>: give the bot "
-                f"`Manage Roles` and make sure its role is above `{role_name}`."
+                translate(
+                    "bot.notifications.admin.default_role_forbidden",
+                    locale=locale,
+                    fallback_locale=locale,
+                    role_name=role_name,
+                    uid=uid,
+                )
             )
             return False
         except discord.HTTPException as exc:

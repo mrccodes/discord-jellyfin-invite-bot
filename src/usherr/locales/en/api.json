@@ -1,0 +1,319 @@
+{
+  "auth": {
+    "authenticationRequired": "Authentication required",
+    "insufficientPermissions": "Insufficient permissions",
+    "invalidCsrf": "Invalid CSRF token",
+    "passwordTooShort": "Password must be at least {{min}} characters",
+    "sessionManagerUnavailable": "Session manager is not available",
+    "usernameExists": "username already exists",
+    "usernameInvalid": "Username must be 2-32 characters and contain only letters, digits, '.', '_' or '-'"
+  },
+  "docs": {
+    "notFound": "document not found"
+  },
+  "http": {
+    "bootstrapOnlySetting": "setting '{{setting}}' is bootstrap-only and cannot be stored",
+    "notASecretSetting": "not a secret setting",
+    "notFound": "Not Found",
+    "unknownSettingKey": "unknown setting key: {{setting}}",
+    "validationError": "Validation error"
+  },
+  "jobs": {
+    "cancelled": "job cancelled",
+    "discord": {
+      "apiHttp": "Discord API HTTP {{status}}",
+      "authenticated": "Authenticated as {{username}} ({{id}}).",
+      "granted": "Granted",
+      "guildAccessDetail": "Discord returned HTTP {{status}} (Missing Access / 50001) for guild {{guild}}; the bot is not in the guild or lacks access.",
+      "guildAccessLabel": "Guild membership/access",
+      "guildAccessOk": "Bot has access to guild {{guild}}",
+      "guildAccessOkNamed": "Bot has access to guild {{guild}} ({{name}})",
+      "guildConfigLabel": "Guild configuration",
+      "guildHttpError": "Discord API HTTP {{status}} checking guild {{guild}}",
+      "guildMemberLookupLabel": "Guild member lookup",
+      "invalidJson": "Discord API returned invalid JSON",
+      "invalidToken": "Invalid Discord bot token (401 Unauthorized): copy a fresh token from Discord Developer Portal -> your app -> Bot -> Reset Token and paste it in Setup -> Discord.",
+      "memberHttpError": "Discord API HTTP {{status}} reading bot member in guild {{guild}}",
+      "missingAccessError": "Discord returned Missing Access (50001): the bot is not in guild {{guild}} or lacks access. Invite it using the link below with both `bot` and `applications.commands` scopes.",
+      "missingGuildPermissions": "Missing in guild permissions",
+      "missingPermissionsError": "Bot is missing required permissions in guild {{guild}}: {{permissions}}. Re-invite the bot using the link below with both `bot` and `applications.commands` scopes, or grant the permissions to the bot's role.",
+      "noGuild": "No guild ID configured; slash commands sync globally (up to 1 hour).",
+      "permissionLabel": "Permission: {{name}}",
+      "readPermissionsFailed": "Could not read bot permissions in guild {{guild}}: {{detail}}",
+      "rejectedToken": "Discord rejected the token (401 Unauthorized).",
+      "scopeDetail": "Ensure bot + applications.commands were selected when inviting; re-invite with the link below if slash-command sync fails with 50001",
+      "scopeLabel": "applications.commands scope",
+      "tokenLabel": "Bot token",
+      "tokenMissing": "Discord token is not configured",
+      "unexpectedResponse": "unexpected Discord API response",
+      "verifyGuildFailed": "Could not verify guild access: {{detail}}",
+      "verifyTokenFailed": "Could not verify Discord bot token: {{detail}}"
+    },
+    "failed": "job failed",
+    "jellyfin": {
+      "unexpectedResponse": "unexpected Jellyfin /Users response: {{response}}"
+    },
+    "notFound": "job not found",
+    "storeUnavailable": "configuration store is not available",
+    "timedOut": "job timed out after {{timeout}}s",
+    "unknownKind": "unknown job kind: {{kind}}",
+    "webhook": {
+      "serviceUnavailable": "webhook service is not available",
+      "targetRequired": "webhook target is required"
+    },
+    "wizarr": {
+      "discoveryFailed": "Wizarr discovery failed: {{error}}",
+      "notConfigured": "Wizarr URL and API key must be configured and tested first."
+    }
+  },
+  "session": {
+    "alreadyBootstrapped": "Web UI is already bootstrapped",
+    "currentPasswordIncorrect": "Current password is incorrect",
+    "invalidCredentials": "Invalid username or password",
+    "tooManyAttempts": "Too many failed attempts. Try again later."
+  },
+  "settings": {
+    "discord": {
+      "admin_channel_id": {
+        "help": "Channel for admin notifications.",
+        "label": "Admin Channel ID"
+      },
+      "guild_id": {
+        "help": "Discord server ID to operate in.",
+        "label": "Guild ID"
+      },
+      "invites_channel_id": {
+        "help": "Channel where self-serve /invite is allowed.",
+        "label": "Invites Channel ID"
+      },
+      "locale": {
+        "help": "Default language for Discord bot replies, direct messages and admin notices (e.g. en, de-DE). Independent of the Web UI language.",
+        "label": "Discord Bot Language"
+      },
+      "member_role_id": {
+        "help": "Role granted after onboarding completes.",
+        "label": "Member Role"
+      },
+      "onboarding_role_id": {
+        "help": "Role given on join while onboarding.",
+        "label": "Onboarding Role"
+      },
+      "token": {
+        "help": "Bot token from the Discord Developer Portal.",
+        "label": "Discord Bot Token"
+      }
+    },
+    "jellyfin": {
+      "api_key": {
+        "help": "Jellyfin admin API key.",
+        "label": "Jellyfin API Key"
+      },
+      "url": {
+        "help": "Internal Jellyfin base URL.",
+        "label": "Jellyfin URL"
+      }
+    },
+    "legacy": {
+      "hide_channels_after_onboarding": {
+        "help": "Deprecated compatibility setting for channel overwrites.",
+        "label": "Legacy Channel Hiding"
+      }
+    },
+    "lifecycle": {
+      "guestpass_expiry_action": {
+        "help": "disable or delete.",
+        "label": "Guestpass Expiry Action"
+      },
+      "kick_delete_seerr": {
+        "help": "Delete Seerr user on /kick.",
+        "label": "Kick Deletes Seerr User"
+      },
+      "max_duration_days": {
+        "help": "Upper bound for suspend/guestpass durations.",
+        "label": "Max Duration (days)"
+      },
+      "poll_interval": {
+        "help": "Seconds between polls and maintenance sweeps.",
+        "label": "Poll Interval (seconds)"
+      }
+    },
+    "onboarding": {
+      "auto_invite": {
+        "help": "Automatically DM invites to new members.",
+        "label": "Auto-invite New Members"
+      },
+      "self_serve": {
+        "help": "Allow members to run /invite themselves.",
+        "label": "Self-serve Invites"
+      }
+    },
+    "questorr": {
+      "password": {
+        "help": "Questorr dashboard admin password.",
+        "label": "Questorr Password"
+      },
+      "url": {
+        "help": "Internal Questorr dashboard URL.",
+        "label": "Questorr URL"
+      },
+      "username": {
+        "help": "Questorr dashboard admin username.",
+        "label": "Questorr Username"
+      }
+    },
+    "roles": {
+      "allowed_role_ids": {
+        "help": "Roles allowed to use self-serve /invite.",
+        "label": "Allowed Role IDs"
+      },
+      "watch_role_ids": {
+        "help": "Roles whose removal fires member.role_lost.",
+        "label": "Watched Role IDs"
+      }
+    },
+    "security": {
+      "encryption_key": {
+        "help": "Bootstrap USHERR_ENCRYPTION_KEY (never stored in DB).",
+        "label": "Encryption Key"
+      }
+    },
+    "seerr": {
+      "api_key": {
+        "help": "Seerr admin API key.",
+        "label": "Seerr API Key"
+      },
+      "url": {
+        "help": "Internal Seerr base URL.",
+        "label": "Seerr URL"
+      }
+    },
+    "webui": {
+      "default_locale": {
+        "help": "Default language for Web UI API text such as setting labels, setup checks and error messages (e.g. en, de-DE). The dashboard language selector overrides it; independent of the Discord bot language.",
+        "label": "Default Web UI Language"
+      },
+      "port": {
+        "help": "Bootstrap port for the Web UI (WEB_UI_PORT).",
+        "label": "Web UI Port"
+      }
+    },
+    "wizarr": {
+      "allow_downloads": {
+        "help": "Let invited users download media.",
+        "label": "Allow Downloads"
+      },
+      "allow_live_tv": {
+        "help": "Let invited users access Live TV.",
+        "label": "Allow Live TV"
+      },
+      "api_key": {
+        "help": "Wizarr API key.",
+        "label": "Wizarr API Key"
+      },
+      "duration": {
+        "help": "Account duration: unlimited or days.",
+        "label": "Wizarr Duration"
+      },
+      "expires_days": {
+        "help": "1, 7, 30 or null/unlimited.",
+        "label": "Invite Link Expiry (days)"
+      },
+      "library_ids": {
+        "help": "Optional library IDs to attach.",
+        "label": "Wizarr Library IDs"
+      },
+      "public_url": {
+        "help": "Public base URL used in invite links.",
+        "label": "Wizarr Public URL"
+      },
+      "server_ids": {
+        "help": "Media server IDs to attach to invitations.",
+        "label": "Wizarr Server IDs"
+      },
+      "url": {
+        "help": "Internal Wizarr base URL.",
+        "label": "Wizarr URL"
+      }
+    }
+  },
+  "setup": {
+    "botStartFailed": "Discord bot failed to start (state: {{state}}).",
+    "checks": {
+      "configuration": {
+        "detail": "All required settings are present",
+        "label": "Configuration"
+      },
+      "encryption": {
+        "detail": "Secrets are encrypted at rest",
+        "label": "Encryption"
+      }
+    },
+    "encryptionNotConfigured": "Encryption key is not configured; secrets are stored in plaintext"
+  },
+  "system": {
+    "botError": {
+      "missingAccess": "Discord rejected slash-command sync (403 / 50001 Missing Access): the bot is not in the configured guild or was invited without the `applications.commands` scope. In Setup -> Discord, click 'Check guild access & permissions' and re-invite with both `bot` and `applications.commands` scopes.",
+      "privilegedIntents": "Server Members Intent is required but not enabled in the Discord Developer Portal (Bot -> Privileged Gateway Intents -> Server Members Intent).",
+      "unauthorized": "Discord rejected the bot token (401 Unauthorized): copy a fresh token from Developer Portal -> Bot -> Reset Token and paste it in Setup -> Discord."
+    }
+  },
+  "users": {
+    "adminOnlyTarget": "Only administrators can modify administrator accounts",
+    "cannotDeleteLastAdmin": "Cannot delete the last admin",
+    "cannotDisableLastAdmin": "Cannot disable the last active admin",
+    "cannotGrant": "You cannot grant permission: {{permission}}",
+    "notFound": "user not found",
+    "unknownPermission": "Unknown permission: {{permission}}",
+    "unknownPreset": "Unknown preset: {{preset}}",
+    "usernameExists": "Username already exists"
+  },
+  "validation": {
+    "boolean": "must be a boolean",
+    "booleanGot": "must be a boolean, got {{value}}",
+    "bootstrap": {
+      "encryptionKey": "env USHERR_ENCRYPTION_KEY: {{message}}",
+      "logLevel": "env LOG_LEVEL must be one of {{levels}}, got {{value}}",
+      "port": "env WEB_UI_PORT must be an integer between 1 and 65535, got {{value}}"
+    },
+    "durationNotEmpty": "setting '{{setting}}' must not be empty",
+    "envCoerce": "env {{env}}: setting '{{setting}}' {{message}}",
+    "envValidation": "env {{env}}: {{error}}",
+    "expiresDays": "setting '{{setting}}' must be 1, 7, 30 or null",
+    "failed": "Validation failed",
+    "guestpassExpiryAction": "setting '{{setting}}' must be 'disable' or 'delete'",
+    "integer": "must be an integer",
+    "integerGot": "must be an integer, got {{value}}",
+    "integerListGot": "must be comma-separated integers, got {{value}}",
+    "integers": "must be integers",
+    "listKind": "must be a {{kind}}",
+    "locale": "setting '{{setting}}' must be one of: {{locales}}",
+    "minValue": "setting '{{setting}}' must be >= {{min}}, got {{value}}",
+    "portRange": "setting '{{setting}}' must be between 1 and 65535, got {{value}}",
+    "requiredMissing": "missing required setting '{{setting}}'{{env}}",
+    "setting": "setting '{{setting}}': {{message}}",
+    "unknownType": "unknown setting type {{kind}}",
+    "url": "setting '{{setting}}'{{env}} must be an http(s) URL"
+  },
+  "webhooks": {
+    "deliveryNotFound": "delivery not found",
+    "nameExists": "webhook name '{{name}}' already exists",
+    "notFound": "webhook not found",
+    "validation": {
+      "eventsRequired": "events must not be empty",
+      "gateFailureInvalid": "gate_failure must be 'block' or 'continue'",
+      "headerControlChars": "header '{{name}}' contains control characters",
+      "headerMalformedEnvRef": "header '{{name}}' contains a malformed {{reference}} reference",
+      "headerNameRequired": "header names must not be empty",
+      "invalidEvent": "invalid event '{{event}}'",
+      "methodInvalid": "method must be one of GET, POST, PUT, PATCH",
+      "nameInvalid": "name may only contain letters, digits, '.', '_' and '-'",
+      "nameRequired": "name is required",
+      "payloadMalformedTemplate": "payload contains malformed template syntax",
+      "retriesInvalid": "retries must be a non-negative integer",
+      "timeoutInvalid": "timeout_seconds must be a non-negative integer",
+      "urlInvalid": "url must be an http(s) URL",
+      "urlMalformedEnvRef": "url contains malformed {{reference}} reference",
+      "urlRequired": "url is required"
+    }
+  }
+}

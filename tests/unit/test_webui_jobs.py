@@ -9,9 +9,37 @@ import discord
 import pytest
 from aioresponses import aioresponses
 
+import usherr.i18n as i18n_module
 import usherr.webui.jobs as jobs_module
 from usherr.secrets import SecretKeyError
 from usherr.webui.jobs import JobManager
+
+SYNTH_LOCALE = "qaa-QZ"
+
+_SYNTH_JOB_CATALOG = {
+    "jobs": {
+        "discord": {
+            "invalidToken": "QAA-INVALID-TOKEN",
+            "rejectedToken": "QAA-REJECTED",
+            "tokenLabel": "QAA-TOKEN-LABEL",
+            "tokenMissing": "QAA-TOKEN-MISSING",
+        },
+        "wizarr": {
+            "notConfigured": "QAA-WIZARR-NOT-CONFIGURED",
+        },
+    }
+}
+
+
+def _install_synthetic_job_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        i18n_module,
+        "_CATALOGS",
+        {
+            "en": {"api": {}},
+            SYNTH_LOCALE: {"api": _SYNTH_JOB_CATALOG},
+        },
+    )
 
 
 class FakeConfigStore:
@@ -619,6 +647,61 @@ async def test_apply_encryption_success_failure_and_timeout(aiohttp_session, set
     assert "timed out" in job["error"]
     assert job["result"]["ok"] is False
     await fast_manager.shutdown()
+
+
+async def test_job_checks_use_record_locale_and_default_english(
+    aiohttp_session, make_settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_synthetic_job_catalog(monkeypatch)
+
+    empty_token = SimpleNamespace(**{**make_settings().__dict__, "discord_token": ""})
+    manager = JobManager(_runtime(empty_token, aiohttp_session))
+    localized = await _wait(manager, await manager.submit("test_discord", locale=SYNTH_LOCALE))
+    assert localized["result"]["error"] == "QAA-TOKEN-MISSING"
+    assert localized["result"]["checks"] == [
+        {"label": "QAA-TOKEN-LABEL", "ok": False, "detail": "QAA-TOKEN-MISSING"}
+    ]
+    english = await _wait(manager, await manager.submit("test_discord"))
+    assert english["result"]["error"] == "Discord token is not configured"
+    assert english["result"]["checks"] == [
+        {
+            "label": "Bot token",
+            "ok": False,
+            "detail": "Discord token is not configured",
+        }
+    ]
+
+    manager_401 = JobManager(_runtime(make_settings(), aiohttp_session))
+    with aioresponses() as mocked:
+        mocked.get(
+            "https://discord.com/api/v10/users/@me",
+            body="401: Unauthorized",
+            status=401,
+        )
+        rejected = await _wait(
+            manager_401, await manager_401.submit("test_discord", locale=SYNTH_LOCALE)
+        )
+    assert rejected["result"]["error"] == "QAA-INVALID-TOKEN"
+    assert rejected["result"]["checks"] == [
+        {"label": "QAA-TOKEN-LABEL", "ok": False, "detail": "QAA-REJECTED"}
+    ]
+
+    missing_wizarr = SimpleNamespace(
+        **{**make_settings().__dict__, "wizarr_url": "", "wizarr_api_key": ""}
+    )
+    manager_wizarr = JobManager(_runtime(missing_wizarr, aiohttp_session))
+    localized_wizarr = await _wait(
+        manager_wizarr,
+        await manager_wizarr.submit("discover_wizarr_servers", locale=SYNTH_LOCALE),
+    )
+    assert localized_wizarr["result"]["error"] == "QAA-WIZARR-NOT-CONFIGURED"
+    english_wizarr = await _wait(
+        manager_wizarr, await manager_wizarr.submit("discover_wizarr_servers")
+    )
+    assert (
+        english_wizarr["result"]["error"]
+        == "Wizarr URL and API key must be configured and tested first."
+    )
 
 
 async def test_settings_refresh_failure_falls_back_to_runtime_snapshot(

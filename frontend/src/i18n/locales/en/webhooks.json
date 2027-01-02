@@ -1,0 +1,157 @@
+{
+  "actions": {
+    "cancel": "Cancel",
+    "confirmDelete": "Confirm delete",
+    "create": "Create webhook",
+    "delete": "Delete",
+    "edit": "Edit",
+    "loading": "Loading…",
+    "new": "New webhook",
+    "refresh": "Refresh",
+    "refreshDeliveries": "Refresh deliveries",
+    "refreshing": "Refreshing…",
+    "reset": "Reset",
+    "retry": "Retry",
+    "retrying": "Retrying…",
+    "saveChanges": "Save changes",
+    "saving": "Saving…",
+    "sendTest": "Send test",
+    "sendTestEvent": "Send test event",
+    "sendingTest": "Sending test…",
+    "startNew": "Start new",
+    "testing": "Testing…"
+  },
+  "deliveries": {
+    "caption": "Webhook delivery history",
+    "columns": {
+      "actions": "Actions",
+      "attempts": "Attempts",
+      "event": "Event",
+      "lastError": "Last error",
+      "status": "Status",
+      "time": "Time",
+      "webhook": "Webhook"
+    },
+    "empty": "No deliveries recorded yet.",
+    "heading": "Delivery history",
+    "httpStatus": "HTTP {{status}}",
+    "unknownStatus": "unknown"
+  },
+  "editor": {
+    "titleEdit": "Edit webhook"
+  },
+  "events": {
+    "groups": {
+      "lifecycle": "Lifecycle",
+      "membership": "Membership",
+      "onboarding": "Onboarding"
+    },
+    "guestpassExpired": "Guest pass expired",
+    "guestpassGranted": "Guest pass granted",
+    "inviteCreated": "Invite created",
+    "inviteRedeemed": "Invite redeemed",
+    "memberJoined": "Member joined",
+    "memberLeft": "Member left",
+    "memberRoleLost": "Watched role lost",
+    "onboardingRequested": "Onboarding requested (gate-capable)",
+    "userBlocklisted": "User blocklisted",
+    "userKicked": "User kicked",
+    "userMapped": "User mapped",
+    "userSuspended": "User suspended",
+    "userUnblocked": "User unblocked",
+    "userUnsuspended": "User unsuspended"
+  },
+  "form": {
+    "addHeader": "Add header",
+    "allEvents": "All events",
+    "eventsLabel": "Events",
+    "gateFailureBlock": "Block onboarding",
+    "gateFailureContinue": "Continue anyway",
+    "gateFailureLabel": "On gate failure",
+    "gateHelpBlock": "stops onboarding if delivery fails;",
+    "gateHelpContinue": "records the failure and lets onboarding proceed.",
+    "gateHelpLead": "Gate webhooks run synchronously before onboarding proceeds (for example VPN account creation in n8n).",
+    "gateLabel": "Gate onboarding on this webhook",
+    "headerHelpLead": "Header values can reference environment variables with",
+    "headerHelpTail": "; they are expanded at delivery time and never stored expanded when encryption is enabled.",
+    "headerNameAria": "Header {{index}} name",
+    "headerValueAria": "Header {{index}} value",
+    "headersLabel": "Headers",
+    "methodLabel": "Method",
+    "nameHelp": "Letters, digits, dots, underscores and dashes only.",
+    "nameLabel": "Name",
+    "noHeaders": "No custom headers.",
+    "payloadHelpAnd": "and",
+    "payloadHelpLead": "Leave blank to send the full event envelope. Use",
+    "payloadHelpTail": "placeholders inside string values.",
+    "payloadLabel": "JSON payload template",
+    "relayAttach": "and usherr attaches those files to the member's onboarding DM (max 5 files / 7 MiB).",
+    "relayLead": "Gate hooks (",
+    "relayLink": "See the full VPN/n8n walkthrough",
+    "relayReturn": ") can return",
+    "removeHeader": "Remove",
+    "retriesLabel": "Retries",
+    "saveBeforeTestHelp": "Save the webhook before sending a test event; unsaved edits are not included in the test delivery.",
+    "secretHelpExisting": "Existing secrets are never returned by the API. Leave blank to keep the current secret, or type a new value to replace it.",
+    "secretHelpNew": "Used to sign deliveries with an HMAC signature header. The secret is stored encrypted when encryption is enabled.",
+    "secretHide": "Hide",
+    "secretLabel": "Signing secret",
+    "secretPlaceholderExisting": "Leave blank to keep the existing secret",
+    "secretPlaceholderNew": "Optional HMAC signing secret",
+    "secretShow": "Show",
+    "timeoutLabel": "Timeout (seconds)",
+    "urlHelpLead": "URL values can include",
+    "urlHelpTail": "references. They are expanded at delivery time and never stored expanded when encryption is enabled.",
+    "urlLabel": "URL"
+  },
+  "list": {
+    "empty": "No webhooks yet. Fill in the editor to create your first endpoint.",
+    "gateBadge": "Gate",
+    "heading": "Configured webhooks",
+    "loading": "Loading webhooks…"
+  },
+  "page": {
+    "descriptionAnd": "and",
+    "descriptionLead": "Deliver signed event payloads to n8n or any HTTP endpoint. Templates resolve",
+    "descriptionTail": "placeholders.",
+    "eyebrow": "Webhooks",
+    "title": "Outbound webhooks"
+  },
+  "preview": {
+    "heading": "Sample preview"
+  },
+  "status": {
+    "disabled": "Disabled",
+    "enabled": "Enabled"
+  },
+  "test": {
+    "completed": "Test delivery completed.",
+    "delivery": "Test delivery: {{result}}",
+    "noJobId": "Test webhook did not return a job id."
+  },
+  "toast": {
+    "created": "Webhook created.",
+    "deleted": "Webhook deleted.",
+    "fixFields": "Fix the highlighted webhook fields before saving.",
+    "retryRequested": "Delivery retry requested.",
+    "testCompleted": "Test webhook completed.",
+    "updated": "Webhook updated."
+  },
+  "validation": {
+    "eventsRequired": "Select at least one event.",
+    "eventsUnknown": "One or more selected events are not recognised.",
+    "headerNameRequired": "Header names cannot be empty.",
+    "methodInvalid": "Method must be GET, POST, PUT or PATCH.",
+    "nameInvalid": "Name may only contain letters, digits, '.', '_' and '-'.",
+    "nameRequired": "Name is required.",
+    "payloadJson": "Payload template must be valid JSON.",
+    "retriesInteger": "Retries must be a non-negative integer.",
+    "retriesNonNegative": "Retries must be non-negative.",
+    "timeoutInteger": "Timeout must be a non-negative integer.",
+    "timeoutNonNegative": "Timeout must be non-negative.",
+    "urlInvalid": "URL must be a valid http(s) URL.",
+    "urlMalformedEnv": "URL contains a malformed {{reference}} reference.",
+    "urlRequired": "URL is required.",
+    "urlScheme": "URL must be an http(s) URL."
+  }
+}

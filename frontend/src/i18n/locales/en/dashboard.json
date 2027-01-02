@@ -1,0 +1,93 @@
+{
+  "actions": {
+    "configureWebhooks": "Configure webhooks",
+    "continueSetup": "Continue setup",
+    "openDiscordSetup": "Open Discord setup",
+    "openSetupWizard": "Open setup wizard",
+    "openWebhookDeliveries": "Open webhook deliveries",
+    "refresh": "Refresh",
+    "restartBot": "Restart bot",
+    "restarting": "Restarting…",
+    "retry": "Retry"
+  },
+  "bot": {
+    "errorTitle": "Discord bot problem:",
+    "failedWithState": "Discord bot failed to start (state: {{state}}).",
+    "needsIntents": "Server Members Intent is required but not enabled in the Discord Developer Portal (Bot -> Privileged Gateway Intents -> Server Members Intent).",
+    "state": {
+      "connected": "connected",
+      "offline": "offline"
+    },
+    "status": {
+      "running": "Running",
+      "stopped": "Stopped"
+    }
+  },
+  "counts": {
+    "activeGuestpasses": "Active guestpasses",
+    "activeInvites": "Active invites",
+    "activeSuspensions": "Active suspensions",
+    "blocklistedUsers": "Blocklisted users",
+    "empty": "No counts reported yet.",
+    "invites": "Invites",
+    "mappedUsers": "Mapped users",
+    "outboxDelivered": "Outbox delivered",
+    "outboxFailed": "Outbox failed",
+    "outboxPending": "Outbox pending",
+    "outboxSent": "Outbox sent",
+    "pendingInvites": "Pending invites",
+    "title": "Counts",
+    "users": "Users",
+    "webhooks": "Webhooks"
+  },
+  "encryption": {
+    "enabled": "Encryption enabled",
+    "keySetNotApplied": "Encryption key set, not applied",
+    "off": "Encryption off",
+    "unknown": "Unknown"
+  },
+  "events": {
+    "empty": "No recent events yet.",
+    "fallbackType": "event",
+    "title": "Recent audit events"
+  },
+  "header": {
+    "description": "Setup status, bot health, inventory counts and recent audit events at a glance.",
+    "eyebrow": "Dashboard",
+    "title": "Overview"
+  },
+  "links": {
+    "advanced": "Logs & maintenance",
+    "discord": "Discord connection & roles",
+    "docs": "Documentation",
+    "lifecycle": "Onboarding & lifecycle",
+    "media": "Media stack services",
+    "security": "Security & encryption"
+  },
+  "loading": "Loading system status…",
+  "outbox": {
+    "title": "Webhook outbox health"
+  },
+  "quickLinks": {
+    "title": "Quick links"
+  },
+  "setup": {
+    "badge": {
+      "actionNeeded": "Action needed",
+      "complete": "Complete"
+    },
+    "description": {
+      "complete": "usherr is configured and ready. Review services or add webhooks any time.",
+      "incomplete": "Finish the setup wizard to configure Discord and your media stack.",
+      "step": "Setup wizard is at step {{step}} of 8. Progress autosaves as you go."
+    },
+    "title": "Setup progress"
+  },
+  "status": {
+    "encryption": "Encryption",
+    "state": "State",
+    "title": "Bot status",
+    "version": "Version",
+    "webUiPort": "Web UI port"
+  }
+}

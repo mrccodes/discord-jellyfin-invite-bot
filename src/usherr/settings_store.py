@@ -16,6 +16,7 @@ from .clients.webhooks import (
     seal_header_value,
 )
 from .config import ConfigError, Settings, load_bootstrap_settings
+from .i18n import available_locales, translate
 from .secrets import SecretKeyError, SecretStore
 from .state import Repository
 
@@ -28,6 +29,7 @@ _URL_KEYS = frozenset(
 )
 _BOOTSTRAP_ONLY_KEYS = frozenset({"security.encryption_key"})
 _READONLY_KEYS = frozenset({"webui.port", "security.encryption_key"})
+_LOCALE_KEYS = frozenset({"webui.default_locale", "discord.locale"})
 _ENV_REF_FULL_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
 _HEADER_ENCRYPTED_KEY = "__encrypted__"
 
@@ -49,6 +51,7 @@ SETTING_KEYS: dict[str, tuple[str, Any, str]] = {
     "discord.admin_channel_id": ("int", None, "discord"),
     "discord.onboarding_role_id": ("int", None, "discord"),
     "discord.member_role_id": ("int", None, "discord"),
+    "discord.locale": ("str", "en", "discord"),
     "roles.allowed_role_ids": ("int_list", (), "roles"),
     "roles.watch_role_ids": ("int_list", (), "roles"),
     "onboarding.auto_invite": ("bool", True, "onboarding"),
@@ -74,6 +77,7 @@ SETTING_KEYS: dict[str, tuple[str, Any, str]] = {
     "lifecycle.guestpass_expiry_action": ("str", "disable", "lifecycle"),
     "lifecycle.kick_delete_seerr": ("bool", True, "lifecycle"),
     "webui.port": ("int", 8701, "webui"),
+    "webui.default_locale": ("str", "en", "webui"),
     "security.encryption_key": ("secret", None, "webui"),
     "legacy.hide_channels_after_onboarding": ("int_list", (), "legacy"),
 }
@@ -161,6 +165,13 @@ SETTING_META: dict[str, dict[str, Any]] = {
         "label": "Member Role",
         "help": "Role granted after onboarding completes.",
     },
+    "discord.locale": {
+        "label": "Discord Bot Language",
+        "help": (
+            "Default language for Discord bot replies, direct messages and admin notices "
+            "(e.g. en, de-DE). Independent of the Web UI language."
+        ),
+    },
     "roles.allowed_role_ids": {
         "label": "Allowed Role IDs",
         "help": "Roles allowed to use self-serve /invite.",
@@ -231,6 +242,14 @@ SETTING_META: dict[str, dict[str, Any]] = {
         "help": "Delete Seerr user on /kick.",
     },
     "webui.port": {"label": "Web UI Port", "help": "Bootstrap port for the Web UI (WEB_UI_PORT)."},
+    "webui.default_locale": {
+        "label": "Default Web UI Language",
+        "help": (
+            "Default language for Web UI API text such as setting labels, setup checks and "
+            "error messages (e.g. en, de-DE). The dashboard language selector overrides it; "
+            "independent of the Discord bot language."
+        ),
+    },
     "security.encryption_key": {
         "label": "Encryption Key",
         "help": "Bootstrap USHERR_ENCRYPTION_KEY (never stored in DB).",
@@ -242,11 +261,22 @@ SETTING_META: dict[str, dict[str, Any]] = {
 }
 
 
-def _meta(key: str) -> dict[str, Any]:
+def _meta(key: str, locale: str = "en") -> dict[str, Any]:
     info = SETTING_META.get(key, {"label": key, "help": ""})
+    locale = locale or "en"
+    label = translate(
+        f"api.settings.{key}.label",
+        locale=locale,
+        default=str(info.get("label", key)),
+    )
+    help_text = translate(
+        f"api.settings.{key}.help",
+        locale=locale,
+        default=str(info.get("help", "")),
+    )
     return {
-        "label": info.get("label", key),
-        "help": info.get("help", ""),
+        "label": label,
+        "help": help_text,
         "required": key in REQUIRED_SETTING_KEYS,
     }
 
@@ -265,7 +295,8 @@ def _is_empty(value: Any) -> bool:
     return False
 
 
-def _coerce_typed(key: str, value: Any) -> Any:
+def _coerce_typed(key: str, value: Any, locale: str = "en") -> Any:
+    locale = locale or "en"
     kind = SETTING_KEYS[key][0]
     default = _default_for(key)
     if kind == "secret":
@@ -287,11 +318,15 @@ def _coerce_typed(key: str, value: Any) -> Any:
         if isinstance(value, str) and not value.strip():
             return default
         if isinstance(value, bool):
-            raise ValueError("must be an integer")
+            raise ValueError(
+                translate("api.validation.integer", locale=locale, default="must be an integer")
+            )
         if isinstance(value, int):
             parsed = value
         elif isinstance(value, float):
-            raise ValueError("must be an integer")
+            raise ValueError(
+                translate("api.validation.integer", locale=locale, default="must be an integer")
+            )
         else:
             raw = str(value).strip()
             if key == "wizarr.expires_days" and raw.lower() in ("null", "none"):
@@ -299,7 +334,14 @@ def _coerce_typed(key: str, value: Any) -> Any:
             try:
                 parsed = int(raw)
             except ValueError as exc:
-                raise ValueError(f"must be an integer, got {raw!r}") from exc
+                raise ValueError(
+                    translate(
+                        "api.validation.integerGot",
+                        locale=locale,
+                        default="must be an integer, got {{value}}",
+                        value=repr(raw),
+                    )
+                ) from exc
         if key == "wizarr.expires_days":
             return parsed
         if default is None and parsed == 0:
@@ -311,7 +353,9 @@ def _coerce_typed(key: str, value: Any) -> Any:
         if isinstance(value, int):
             if value in (0, 1):
                 return bool(value)
-            raise ValueError("must be a boolean")
+            raise ValueError(
+                translate("api.validation.boolean", locale=locale, default="must be a boolean")
+            )
         if value is None or (isinstance(value, str) and not value.strip()):
             return default
         raw = str(value).strip().lower()
@@ -319,7 +363,14 @@ def _coerce_typed(key: str, value: Any) -> Any:
             return True
         if raw in _FALSE_VALUES:
             return False
-        raise ValueError(f"must be a boolean, got {raw!r}")
+        raise ValueError(
+            translate(
+                "api.validation.booleanGot",
+                locale=locale,
+                default="must be a boolean, got {{value}}",
+                value=repr(raw),
+            )
+        )
     if kind in ("int_list", "str_list"):
         if value is None or (isinstance(value, str) and not value.strip()):
             return ()
@@ -328,45 +379,177 @@ def _coerce_typed(key: str, value: Any) -> Any:
         elif isinstance(value, (list, tuple, set, frozenset)):
             parts = list(value)
         else:
-            raise ValueError(f"must be a {kind}")
+            raise ValueError(
+                translate(
+                    "api.validation.listKind",
+                    locale=locale,
+                    default="must be a {{kind}}",
+                    kind=kind,
+                )
+            )
         out: list[Any] = []
         for part in parts:
             if kind == "int_list":
                 if isinstance(part, bool):
-                    raise ValueError("must be integers")
+                    raise ValueError(
+                        translate(
+                            "api.validation.integers",
+                            locale=locale,
+                            default="must be integers",
+                        )
+                    )
                 try:
                     out.append(int(part))
                 except (TypeError, ValueError) as exc:
-                    raise ValueError(f"must be comma-separated integers, got {part!r}") from exc
+                    raise ValueError(
+                        translate(
+                            "api.validation.integerListGot",
+                            locale=locale,
+                            default="must be comma-separated integers, got {{value}}",
+                            value=repr(part),
+                        )
+                    ) from exc
             else:
                 out.append(str(part))
         return tuple(out)
-    raise ValueError(f"unknown setting type {kind!r}")
+    raise ValueError(
+        translate(
+            "api.validation.unknownType",
+            locale=locale,
+            default="unknown setting type {{kind}}",
+            kind=repr(kind),
+        )
+    )
 
 
-def _validate_typed(key: str, value: Any) -> list[str]:
+def _validate_typed(key: str, value: Any, locale: str = "en") -> list[str]:
+    locale = locale or "en"
     errors: list[str] = []
     env_name = _KEY_TO_ENV.get(key)
     env_suffix = f" ({env_name})" if env_name else ""
     if key in REQUIRED_SETTING_KEYS and _is_empty(value):
-        errors.append(f"missing required setting '{key}'{env_suffix}")
+        errors.append(
+            translate(
+                "api.validation.requiredMissing",
+                locale=locale,
+                default="missing required setting '{{setting}}'{{env}}",
+                setting=key,
+                env=env_suffix,
+            )
+        )
     if key in _URL_KEYS and not _is_empty(value):
         parsed = urlparse(str(value))
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
-            errors.append(f"setting '{key}'{env_suffix} must be an http(s) URL")
+            errors.append(
+                translate(
+                    "api.validation.url",
+                    locale=locale,
+                    default="setting '{{setting}}'{{env}} must be an http(s) URL",
+                    setting=key,
+                    env=env_suffix,
+                )
+            )
     if key == "wizarr.expires_days" and value is not None and value not in (1, 7, 30):
-        errors.append("setting 'wizarr.expires_days' must be 1, 7, 30 or null")
+        errors.append(
+            translate(
+                "api.validation.expiresDays",
+                locale=locale,
+                default="setting '{{setting}}' must be 1, 7, 30 or null",
+                setting=key,
+            )
+        )
     if key == "wizarr.duration" and _is_empty(value):
-        errors.append("setting 'wizarr.duration' must not be empty")
+        errors.append(
+            translate(
+                "api.validation.durationNotEmpty",
+                locale=locale,
+                default="setting '{{setting}}' must not be empty",
+                setting=key,
+            )
+        )
     if key == "lifecycle.poll_interval" and isinstance(value, int) and value < 10:
-        errors.append(f"setting 'lifecycle.poll_interval' must be >= 10, got {value}")
+        errors.append(
+            translate(
+                "api.validation.minValue",
+                locale=locale,
+                default="setting '{{setting}}' must be >= {{min}}, got {{value}}",
+                setting=key,
+                min=10,
+                value=value,
+            )
+        )
     if key == "lifecycle.max_duration_days" and isinstance(value, int) and value < 1:
-        errors.append(f"setting 'lifecycle.max_duration_days' must be >= 1, got {value}")
+        errors.append(
+            translate(
+                "api.validation.minValue",
+                locale=locale,
+                default="setting '{{setting}}' must be >= {{min}}, got {{value}}",
+                setting=key,
+                min=1,
+                value=value,
+            )
+        )
     if key == "lifecycle.guestpass_expiry_action" and value not in ("disable", "delete"):
-        errors.append("setting 'lifecycle.guestpass_expiry_action' must be 'disable' or 'delete'")
+        errors.append(
+            translate(
+                "api.validation.guestpassExpiryAction",
+                locale=locale,
+                default="setting '{{setting}}' must be 'disable' or 'delete'",
+                setting=key,
+            )
+        )
     if key == "webui.port" and isinstance(value, int) and not 1 <= value <= 65535:
-        errors.append(f"setting 'webui.port' must be between 1 and 65535, got {value}")
+        errors.append(
+            translate(
+                "api.validation.portRange",
+                locale=locale,
+                default="setting '{{setting}}' must be between 1 and 65535, got {{value}}",
+                setting=key,
+                value=value,
+            )
+        )
+    if key in _LOCALE_KEYS:
+        shipped = available_locales()
+        if value not in shipped:
+            errors.append(
+                translate(
+                    "api.validation.locale",
+                    locale=locale,
+                    default="setting '{{setting}}' must be one of: {{locales}}",
+                    setting=key,
+                    locales=", ".join(shipped),
+                )
+            )
     return errors
+
+
+def _seed_env_messages(env_name: str, key: str, raw: str, locale: str) -> list[str]:
+    """Coerce and validate one env-seeded value, returning localized error messages."""
+    locale = locale or "en"
+    try:
+        typed = _coerce_typed(key, raw, locale=locale)
+    except ValueError as exc:
+        return [
+            translate(
+                "api.validation.envCoerce",
+                locale=locale,
+                default="env {{env}}: setting '{{setting}}' {{message}}",
+                env=env_name,
+                setting=key,
+                message=str(exc),
+            )
+        ]
+    value_errors = _validate_typed(key, typed, locale=locale)
+    return [
+        translate(
+            "api.validation.envValidation",
+            locale=locale,
+            default="env {{env}}: {{error}}",
+            env=env_name,
+            error=error,
+        )
+        for error in value_errors
+    ]
 
 
 class ConfigStore:
@@ -390,13 +573,24 @@ class ConfigStore:
         self._seed_errors: dict[str, list[str]] = {}
         self._webhook_rows_cache: list[dict[str, Any]] = []
 
-    def _load_bootstrap(self) -> None:
+    def _load_bootstrap(self, locale: str = "en") -> None:
         try:
-            self._bootstrap = load_bootstrap_settings(self.env)
+            self._bootstrap = load_bootstrap_settings(self.env, locale=locale or "en")
             self._bootstrap_errors = []
         except ConfigError as exc:
             self._bootstrap = load_bootstrap_settings({})
             self._bootstrap_errors = list(exc.errors)
+
+    def _localized_bootstrap_errors(self, locale: str) -> list[str]:
+        if not self._bootstrap_errors or locale == "en":
+            return list(self._bootstrap_errors)
+        try:
+            load_bootstrap_settings(self.env, locale=locale)
+        except ConfigError as exc:
+            return list(exc.errors)
+        except Exception:
+            pass
+        return list(self._bootstrap_errors)
 
     def _env_value(self, name: str) -> str:
         value = self.env.get(name)
@@ -415,7 +609,14 @@ class ConfigStore:
             typed_value if not isinstance(typed_value, tuple) else list(typed_value)
         ), 0
 
-    def _decode_row(self, key: str, row: Mapping[str, Any], errors: list[str]) -> Any:
+    def _decode_row(
+        self,
+        key: str,
+        row: Mapping[str, Any],
+        errors: list[str],
+        locale: str = "en",
+    ) -> Any:
+        locale = locale or "en"
         default = _default_for(key)
         value_text = row.get("value")
         encrypted = bool(row.get("encrypted"))
@@ -425,7 +626,15 @@ class ConfigStore:
                     value_text if isinstance(value_text, str) else None, 1
                 )
             except SecretKeyError as exc:
-                errors.append(f"setting '{key}': {exc}")
+                errors.append(
+                    translate(
+                        "api.validation.setting",
+                        locale=locale,
+                        default="setting '{{setting}}': {{message}}",
+                        setting=key,
+                        message=str(exc),
+                    )
+                )
                 return default
         else:
             if value_text is None:
@@ -438,12 +647,25 @@ class ConfigStore:
             else:
                 plain = value_text
         try:
-            return _coerce_typed(key, plain)
+            return _coerce_typed(key, plain, locale=locale)
         except ValueError as exc:
-            errors.append(f"setting '{key}': {exc}")
+            errors.append(
+                translate(
+                    "api.validation.setting",
+                    locale=locale,
+                    default="setting '{{setting}}': {{message}}",
+                    setting=key,
+                    message=str(exc),
+                )
+            )
             return default
 
-    def _construct(self, rows: Mapping[str, Mapping[str, Any]]) -> tuple[Settings, list[str]]:
+    def _construct(
+        self,
+        rows: Mapping[str, Mapping[str, Any]],
+        locale: str = "en",
+    ) -> tuple[Settings, list[str]]:
+        locale = locale or "en"
         errors: list[str] = []
         values: dict[str, Any] = {}
         for key, (_kind, default, _group) in SETTING_KEYS.items():
@@ -451,12 +673,12 @@ class ConfigStore:
             if row is None:
                 values[key] = default
             else:
-                values[key] = self._decode_row(key, row, errors)
+                values[key] = self._decode_row(key, row, errors, locale=locale)
         # Bootstrap environment always supplies these two values.
         values["webui.port"] = self._bootstrap.web_ui_port
         values["security.encryption_key"] = self._bootstrap.encryption_key
         for key, value in values.items():
-            errors.extend(_validate_typed(key, value))
+            errors.extend(_validate_typed(key, value, locale=locale))
 
         sources: dict[str, str] = {}
         for key in SETTING_KEYS:
@@ -509,6 +731,8 @@ class ConfigStore:
             webhooks_file=self._bootstrap.data_dir / "webhooks.yaml",
             legacy_hide_channels=legacy_channels,
             web_ui_port=self._bootstrap.web_ui_port,
+            default_locale=str(values["webui.default_locale"]),
+            discord_locale=str(values["discord.locale"]),
             encryption_key=self._bootstrap.encryption_key,
             setting_sources=sources,
         )
@@ -524,8 +748,9 @@ class ConfigStore:
             return False
         return bool(value)
 
-    async def initialize(self) -> Settings:
-        errors = list(self._bootstrap_errors)
+    async def initialize(self, locale: str = "en") -> Settings:
+        locale = locale or "en"
+        errors = self._localized_bootstrap_errors(locale)
         seed_errors: dict[str, list[str]] = {}
         existing = await self.repo.get_settings_map()
         entries: list[dict[str, Any]] = []
@@ -538,19 +763,12 @@ class ConfigStore:
             raw = self._env_value(env_name)
             if not raw or key in existing:
                 continue
-            try:
-                typed = _coerce_typed(key, raw)
-            except ValueError as exc:
-                message = f"env {env_name}: setting '{key}' {exc}"
-                errors.append(message)
-                seed_errors.setdefault(key, []).append(message)
-                continue
-            value_errors = _validate_typed(key, typed)
-            if value_errors:
-                messages = [f"env {env_name}: {error}" for error in value_errors]
+            messages = _seed_env_messages(env_name, key, raw, locale)
+            if messages:
                 errors.extend(messages)
                 seed_errors.setdefault(key, []).extend(messages)
                 continue
+            typed = _coerce_typed(key, raw, locale=locale)
             text, encrypted = self._serialize_for_db(key, typed)
             entries.append(
                 {
@@ -592,16 +810,20 @@ class ConfigStore:
         self._env_seeded = seeded_env
         self._legacy_hide_compat = self._legacy_hide_active(rows)
         self._webhook_rows_cache = await self.repo.list_webhooks()
-        settings, construct_errors = self._construct(rows)
+        settings, construct_errors = self._construct(rows, locale=locale)
         all_errors = [*errors, *construct_errors]
         self._seed_errors = seed_errors
         if all_errors:
             raise ConfigError(all_errors)
         return settings
 
-    def build_settings(self, db_rows: Mapping[str, dict] | None = None) -> Settings:
+    def build_settings(
+        self,
+        db_rows: Mapping[str, dict] | None = None,
+        locale: str = "en",
+    ) -> Settings:
         rows = self._rows if db_rows is None else db_rows
-        settings, _errors = self._construct(rows)
+        settings, _errors = self._construct(rows, locale=locale)
         return settings
 
     async def get_settings(self) -> Settings:
@@ -610,11 +832,26 @@ class ConfigStore:
         self._legacy_hide_compat = self._legacy_hide_active(rows)
         return self.build_settings(rows)
 
-    def _validate_key(self, key: str) -> None:
+    def _validate_key(self, key: str, locale: str = "en") -> None:
+        locale = locale or "en"
         if key not in SETTING_KEYS:
-            raise ValueError(f"unknown setting key: {key}")
+            raise ValueError(
+                translate(
+                    "api.http.unknownSettingKey",
+                    locale=locale,
+                    default="unknown setting key: {{setting}}",
+                    setting=key,
+                )
+            )
         if key in _BOOTSTRAP_ONLY_KEYS:
-            raise ValueError(f"setting '{key}' is bootstrap-only and cannot be stored")
+            raise ValueError(
+                translate(
+                    "api.http.bootstrapOnlySetting",
+                    locale=locale,
+                    default="setting '{{setting}}' is bootstrap-only and cannot be stored",
+                    setting=key,
+                )
+            )
 
     def _effective_source(
         self,
@@ -635,13 +872,26 @@ class ConfigStore:
                 return "env"
         return requested_source
 
-    async def set_value(self, key: str, value: Any, *, source: str = "ui") -> Settings:
-        self._validate_key(key)
+    async def set_value(
+        self, key: str, value: Any, *, source: str = "ui", locale: str = "en"
+    ) -> Settings:
+        locale = locale or "en"
+        self._validate_key(key, locale=locale)
         try:
-            typed = _coerce_typed(key, value)
+            typed = _coerce_typed(key, value, locale=locale)
         except ValueError as exc:
-            raise ConfigError([f"setting '{key}': {exc}"]) from exc
-        errors = _validate_typed(key, typed)
+            raise ConfigError(
+                [
+                    translate(
+                        "api.validation.setting",
+                        locale=locale,
+                        default="setting '{{setting}}': {{message}}",
+                        setting=key,
+                        message=str(exc),
+                    )
+                ]
+            ) from exc
+        errors = _validate_typed(key, typed, locale=locale)
         if errors:
             raise ConfigError(errors)
         existing_row = await self.repo.get_setting(key)
@@ -652,20 +902,31 @@ class ConfigStore:
         rows = await self.repo.get_settings_map()
         self._rows = rows
         self._legacy_hide_compat = self._legacy_hide_active(rows)
-        return self.build_settings(rows)
+        return self.build_settings(rows, locale=locale)
 
-    async def set_values(self, values: dict[str, Any], *, source: str = "ui") -> Settings:
+    async def set_values(
+        self, values: dict[str, Any], *, source: str = "ui", locale: str = "en"
+    ) -> Settings:
+        locale = locale or "en"
         entries: list[dict[str, Any]] = []
         errors: list[str] = []
         existing_rows = await self.repo.get_settings_map() if values else {}
         for key, value in values.items():
             try:
-                self._validate_key(key)
-                typed = _coerce_typed(key, value)
+                self._validate_key(key, locale=locale)
+                typed = _coerce_typed(key, value, locale=locale)
             except ValueError as exc:
-                errors.append(f"setting '{key}': {exc}")
+                errors.append(
+                    translate(
+                        "api.validation.setting",
+                        locale=locale,
+                        default="setting '{{setting}}': {{message}}",
+                        setting=key,
+                        message=str(exc),
+                    )
+                )
                 continue
-            key_errors = _validate_typed(key, typed)
+            key_errors = _validate_typed(key, typed, locale=locale)
             if key_errors:
                 errors.extend(key_errors)
                 continue
@@ -688,7 +949,7 @@ class ConfigStore:
         rows = await self.repo.get_settings_map()
         self._rows = rows
         self._legacy_hide_compat = self._legacy_hide_active(rows)
-        return self.build_settings(rows)
+        return self.build_settings(rows, locale=locale)
 
     async def reveal_secret(self, key: str) -> str | None:
         if key not in SECRET_KEYS:
@@ -843,13 +1104,14 @@ class ConfigStore:
         self._webhook_rows_cache = webhook_rows
         return self.encryption_status(rows, webhook_rows=webhook_rows)
 
-    async def grouped_view(self) -> dict[str, list[dict[str, Any]]]:
+    async def grouped_view(self, locale: str = "en") -> dict[str, list[dict[str, Any]]]:
+        locale = locale or "en"
         rows = await self.repo.get_settings_map()
         self._rows = rows
         grouped: dict[str, list[dict[str, Any]]] = {}
         for key, (kind, default, group) in SETTING_KEYS.items():
             row = rows.get(key)
-            meta = _meta(key)
+            meta = _meta(key, locale)
             encrypted = bool(row.get("encrypted")) if row else False
             if row is not None:
                 source = str(row.get("source") or "default")
@@ -867,7 +1129,7 @@ class ConfigStore:
                 encrypted = False
             elif row is not None:
                 errors: list[str] = []
-                decoded = self._decode_row(key, row, errors)
+                decoded = self._decode_row(key, row, errors, locale=locale)
                 decode_ok = not errors
             elif key == "webui.port" and source == "env":
                 decoded = self._bootstrap.web_ui_port
@@ -898,7 +1160,8 @@ class ConfigStore:
             grouped.setdefault(group, []).append(entry)
         return grouped
 
-    async def validate_current(self) -> list[str]:
+    async def validate_current(self, locale: str = "en") -> list[str]:
+        locale = locale or "en"
         rows = await self.repo.get_settings_map()
         self._rows = rows
         self._legacy_hide_compat = self._legacy_hide_active(rows)
@@ -908,13 +1171,19 @@ class ConfigStore:
             row = rows.get(key)
             if row is not None:
                 decode_errors: list[str] = []
-                value = self._decode_row(key, row, decode_errors)
-                if not decode_errors and not _validate_typed(key, value):
+                value = self._decode_row(key, row, decode_errors, locale=locale)
+                if not decode_errors and not _validate_typed(key, value, locale=locale):
                     self._seed_errors.pop(key, None)
                     continue
-            active_seed_errors.extend(messages)
-        _settings, errors = self._construct(rows)
-        return [*self._bootstrap_errors, *active_seed_errors, *errors]
+            env_name = _KEY_TO_ENV.get(key)
+            raw = self._env_value(env_name) if env_name else ""
+            if env_name and raw and locale != "en":
+                regenerated = _seed_env_messages(env_name, key, raw, locale)
+                active_seed_errors.extend(regenerated or messages)
+            else:
+                active_seed_errors.extend(messages)
+        _settings, errors = self._construct(rows, locale=locale)
+        return [*self._localized_bootstrap_errors(locale), *active_seed_errors, *errors]
 
     async def setup_state_snapshot(self) -> dict[str, Any]:
         """Return DB-backed setup values, secret flags, masks and source map."""

@@ -1,0 +1,386 @@
+{
+  "actions": {
+    "back": "Back",
+    "copy": "Copy",
+    "finish": "Finish Setup & Start Bot",
+    "finishing": "Finishing setup…",
+    "next": "Next",
+    "retry": "Retry"
+  },
+  "aria": {
+    "required": "required"
+  },
+  "badges": {
+    "configured": "Configured",
+    "importedFromEnv": "Imported from environment"
+  },
+  "checks": {
+    "configuration": {
+      "detail": "All required settings are present",
+      "label": "Configuration"
+    },
+    "encryption": {
+      "detail": "Secrets are encrypted at rest",
+      "label": "Encryption"
+    }
+  },
+  "checksCard": {
+    "fallbackLabel": "Check",
+    "item": "{{label}}: {{status}}",
+    "itemWithDetail": "{{label}}: {{status}} — {{detail}}",
+    "title": "Checks"
+  },
+  "data": {
+    "directoryPrefix": "Data directory is set by {{dataDir}} (default {{defaultDir}}). The Web UI listens on port",
+    "directorySuffix": "by default ({{envVar}}).",
+    "envImportTitle": "Environment import",
+    "legacyDetectedDetail": "Existing installations using {{variable}} keep their channel overwrite behavior until you switch to role-based access.",
+    "legacyDetectedTitle": "Legacy channel hiding detected.",
+    "noEnvSeeded": "No legacy environment variables were seeded into new settings.",
+    "seededFromEnv": "Seeded from environment: {{variables}}",
+    "title": "Data & imports"
+  },
+  "discord": {
+    "permissions": {
+      "invite": "Invite the bot with {{manageRoles}}, {{kickMembers}}, {{viewChannels}} and {{sendMessages}}.",
+      "membersIntent": "Enable Server Members Intent in Discord Developer Portal → Bot → Privileged Gateway Intents.",
+      "roleHierarchy": "Make sure the bot's role sits above the onboarding and member roles."
+    },
+    "permissionsTitle": "Permissions & intents checklist",
+    "steps": {
+      "copyToken": "Open the Bot tab → set the username to {{app}} → Reset Token / Copy → paste it into {{field}} below.",
+      "createApplication": "Open the Discord Developer Portal → New Application named {{app}}.",
+      "enableIntent": "Open Bot → Privileged Gateway Intents → enable Server Members Intent.",
+      "inviteBot": "Open OAuth2 → URL Generator → select scopes {{botScope}} + {{commandsScope}}; select permissions {{manageRoles}}, {{kickMembers}}, {{viewChannels}}, {{sendMessages}} (plus {{manageChannels}} only if using legacy channel hiding) → open the generated URL → Add to Server.",
+      "runCheck": "Click Check guild access & permissions below."
+    },
+    "title": "Set up your Discord application"
+  },
+  "discovery": {
+    "applySelection": "Apply selected IDs",
+    "authErrorHelp": "If this is an authentication or permission error (for example HTTP 401), re-test the Wizarr connection on step 4.",
+    "failed": "Discovery failed",
+    "failedTitle": "Discovery failed:",
+    "goToConnection": "Go to Wizarr connection",
+    "help": "Runs as a background job and never blocks the wizard. Choose discovered IDs to fill the form.",
+    "libraries": "Libraries",
+    "libraryFallback": "Library {{id}}",
+    "notConfirmedDetail": "Confirm your Wizarr URL and API key on the previous step first.",
+    "notConfirmedTitle": "Connection not confirmed.",
+    "running": "Running discovery job…",
+    "scanAction": "Scan Wizarr servers & libraries",
+    "scanning": "Scanning…",
+    "serverFallback": "Server {{id}}",
+    "servers": "Servers",
+    "title": "Scan Wizarr servers & libraries",
+    "verified": "Connection verified"
+  },
+  "encryption": {
+    "apply": "Apply encryption to stored secrets",
+    "enabledBadge": "Encryption enabled",
+    "enabledDetail": "Secrets are encrypted with your AES-256-GCM key.",
+    "encryptedSecrets": "Encrypted secrets: {{value}}",
+    "generateKey": "Generate a 32-character key",
+    "heading": "Encryption status",
+    "keyConfigured": "Key configured: {{value}}",
+    "keyHelp": "Paste this into your {{file}} as {{variable}}, then restart the container. It is never stored automatically and no default key is ever used.",
+    "offDetail": "Secrets are stored in plaintext unless you provide a 32-character key via {{variable}} in {{file}}.",
+    "offTitle": "Encryption is off.",
+    "plaintextSecrets": "Plaintext secrets: {{value}}"
+  },
+  "fields": {
+    "discord": {
+      "admin_channel_id": {
+        "help": "Optional. Admin notifications, failures, and approval summaries are posted here.",
+        "label": "Admin Channel ID",
+        "placeholder": "Channel for alerts and audit summaries"
+      },
+      "guild_id": {
+        "help": "Enable Developer Mode in Discord settings to copy IDs. Commands sync immediately to this guild.",
+        "label": "Guild ID",
+        "placeholder": "Right-click your server → Copy Server ID"
+      },
+      "invites_channel_id": {
+        "help": "Optional. Restricts self-serve {{command}} to a single channel.",
+        "label": "Invites Channel ID",
+        "placeholder": "Optional dedicated self-serve {{command}} channel"
+      },
+      "member_role_id": {
+        "help": "When onboarding completes, usherr removes the onboarding role and adds this member role.",
+        "label": "Member Role ID",
+        "placeholder": "Role swapped in after mapping"
+      },
+      "onboarding_role_id": {
+        "help": "Given to new members while they are onboarding. This role can see your private invite channel.",
+        "label": "Onboarding Role ID",
+        "placeholder": "Role assigned on join"
+      },
+      "token": {
+        "help": "Discord Developer Portal → your application → Bot → Reset Token / Copy.",
+        "label": "Discord Bot Token",
+        "placeholder": "Paste the bot token from the Developer Portal"
+      }
+    },
+    "jellyfin": {
+      "api_key": {
+        "help": "Jellyfin Dashboard → API Keys → create a key for usherr.",
+        "label": "Jellyfin API Key"
+      },
+      "url": {
+        "help": "Internal base URL of your Jellyfin server.",
+        "label": "Jellyfin URL",
+        "placeholder": "http://jellyfin:8096"
+      }
+    },
+    "lifecycle": {
+      "guestpass_expiry_action": {
+        "help": "What happens when a guest pass expires.",
+        "label": "Guestpass Expiry Action",
+        "options": {
+          "delete": "Delete media accounts",
+          "disable": "Disable Jellyfin access (reversible)"
+        }
+      },
+      "kick_delete_seerr": {
+        "help": "Also delete the Seerr user (and their requests) when {{command}} runs.",
+        "label": "Kick Deletes Seerr User"
+      },
+      "max_duration_days": {
+        "help": "Upper bound for {{suspend}} and {{guestpass}} durations. Minimum duration is always 1 minute.",
+        "label": "Max Duration (days)"
+      }
+    },
+    "onboarding": {
+      "auto_invite": {
+        "help": "Automatically DM an invite when a new non-bot member joins.",
+        "label": "Auto-invite New Members"
+      },
+      "self_serve": {
+        "help": "Let members run {{command}} themselves (subject to role/channel rules).",
+        "label": "Self-serve Invites"
+      }
+    },
+    "questorr": {
+      "password": {
+        "help": "Questorr dashboard admin password.",
+        "label": "Questorr Password"
+      },
+      "url": {
+        "help": "Internal base URL of your Questorr dashboard.",
+        "label": "Questorr URL",
+        "placeholder": "http://questorr:3000"
+      },
+      "username": {
+        "help": "Questorr dashboard admin username.",
+        "label": "Questorr Username"
+      }
+    },
+    "roles": {
+      "allowed_role_ids": {
+        "help": "Optional. Restricts self-serve {{command}} to members with one of these roles.",
+        "label": "Allowed Role IDs for Self-serve",
+        "placeholder": "Comma-separated role IDs (empty = everyone)"
+      },
+      "watch_role_ids": {
+        "help": "Optional. Removing one of these roles fires the {{event}} webhook.",
+        "label": "Watched Role IDs",
+        "placeholder": "Comma-separated role IDs"
+      }
+    },
+    "seerr": {
+      "api_key": {
+        "help": "Seerr → Settings → API Key.",
+        "label": "Seerr API Key"
+      },
+      "url": {
+        "help": "Internal base URL of your Seerr instance.",
+        "label": "Seerr URL",
+        "placeholder": "http://seerr:5055"
+      }
+    },
+    "wizarr": {
+      "allow_downloads": {
+        "help": "Allow invited users to download media from Jellyfin.",
+        "label": "Allow Downloads"
+      },
+      "allow_live_tv": {
+        "help": "Allow invited users to access Live TV.",
+        "label": "Allow Live TV"
+      },
+      "api_key": {
+        "help": "Wizarr → Settings → API Keys → Create API key.",
+        "label": "Wizarr API Key"
+      },
+      "duration": {
+        "help": "Account duration passed to Wizarr. Use 'unlimited' or a number of days.",
+        "label": "Wizarr Account Duration",
+        "placeholder": "unlimited or days"
+      },
+      "expires_days": {
+        "help": "How long the invite link remains valid. Invitation links are always single-use.",
+        "label": "Invite Link Expiry",
+        "options": {
+          "noExpiry": "No expiry (null)",
+          "oneDay": "1 day",
+          "sevenDays": "7 days",
+          "thirtyDays": "30 days"
+        }
+      },
+      "library_ids": {
+        "help": "Optional. Use '{{action}}' above to find library IDs automatically, or leave empty to use each server's defaults.",
+        "label": "Wizarr Library IDs",
+        "placeholder": "Optional comma-separated library IDs"
+      },
+      "public_url": {
+        "help": "The URL guests open in their browser to redeem invitations.",
+        "label": "Wizarr Public URL",
+        "placeholder": "https://join.example.com"
+      },
+      "server_ids": {
+        "help": "Use '{{action}}' above to find media server IDs automatically.",
+        "label": "Wizarr Server IDs",
+        "placeholder": "e.g. 1, 2"
+      },
+      "url": {
+        "help": "The URL the bot uses to call Wizarr's API (usually on your internal Docker network).",
+        "label": "Wizarr Internal URL",
+        "placeholder": "http://wizarr:5690"
+      }
+    }
+  },
+  "finish": {
+    "configureWebhooks": "Configure Webhooks",
+    "description": "Your configuration is saved and the Discord bot is starting. You can tweak everything later from the sidebar.",
+    "goToDashboard": "Go to Dashboard",
+    "title": "Setup complete 🎉"
+  },
+  "finishStep": {
+    "webhooksLink": "Webhooks",
+    "webhooksPrefix": "Optional: add outbound webhooks (VPN onboarding, offboarding, notifications) after setup from the",
+    "webhooksSuffix": "page."
+  },
+  "guildCheck": {
+    "action": "Check guild access & permissions",
+    "checkFallback": "Check",
+    "fail": "Fail",
+    "failedTitle": "Discord check failed:",
+    "help": "Verifies the bot token, guild membership, slash-command scope and required permissions. Save the Discord fields above first so the check uses the latest values.",
+    "inviteLink": "Invite / re-invite bot to your server",
+    "pass": "Pass",
+    "resultsAria": "Discord check results",
+    "success": "Discord guild access and permissions check passed.",
+    "title": "Guild access & permissions",
+    "unknownError": "Unknown error"
+  },
+  "header": {
+    "eyebrow": "Setup wizard",
+    "stepProgress": "Step {{step}} of {{total}} — {{title}}. Progress autosaves; reload safely at any time.",
+    "title": "Set up usherr"
+  },
+  "loading": {
+    "setup": "Loading setup wizard…"
+  },
+  "nav": {
+    "stepsAria": "Setup steps"
+  },
+  "placeholder": {
+    "importedFromEnv": "Imported from environment — leave blank to keep"
+  },
+  "roleSwap": {
+    "flowAria": "Role swap flow",
+    "help": "Give your member role permission to view ordinary channels; channel visibility is managed entirely by Discord role permissions instead of per-member overwrites.",
+    "legacyCard": "Legacy compatibility card: this installation still uses per-member channel hiding after onboarding.",
+    "step1": {
+      "detail": "Member receives the onboarding role.",
+      "title": "1. Join"
+    },
+    "step2": {
+      "detail": "Onboarding role can see invite channels; other roles cannot.",
+      "title": "2. Invite channels"
+    },
+    "step3": {
+      "detail": "usherr removes onboarding role and adds the member role.",
+      "title": "3. Mapped"
+    },
+    "switchAction": "Switch to role-based access (recommended)",
+    "title": "How role swap works"
+  },
+  "save": {
+    "dirty": "Unsaved changes",
+    "error": "Save failed — will retry on next change",
+    "idle": "All changes saved",
+    "saved": "Saved",
+    "saving": "Saving…"
+  },
+  "status": {
+    "error": "error",
+    "ok": "ok",
+    "warning": "warning"
+  },
+  "steps": {
+    "1": {
+      "subtitle": "usherr keeps your media stack in sync. Start by reviewing encryption and data storage.",
+      "title": "Welcome & Security"
+    },
+    "2": {
+      "subtitle": "Connect the bot to your Discord server and choose where admin notices go.",
+      "title": "Discord"
+    },
+    "3": {
+      "subtitle": "Onboard new members with an onboarding role, then swap them to a member role after mapping.",
+      "title": "Roles & Channel Access"
+    },
+    "4": {
+      "subtitle": "Confirm Wizarr is reachable and authorized before discovering servers and libraries.",
+      "title": "Wizarr connection"
+    },
+    "5": {
+      "subtitle": "Choose which media servers and libraries Wizarr invitations grant access to.",
+      "title": "Wizarr servers & libraries"
+    },
+    "6": {
+      "subtitle": "Jellyfin is the media server where accounts are created and access is managed.",
+      "title": "Jellyfin"
+    },
+    "7": {
+      "subtitle": "Seerr handles requests; Questorr links Discord members to their Seerr accounts.",
+      "title": "Seerr & Questorr"
+    },
+    "8": {
+      "subtitle": "Choose how invites and lifecycle limits behave, then start your bot.",
+      "title": "Onboarding Rules & Finish"
+    }
+  },
+  "testJobs": {
+    "jellyfin": "Test Jellyfin connection",
+    "questorr": "Test Questorr connection",
+    "seerr": "Test Seerr connection",
+    "succeeded": "{{label}} succeeded.",
+    "title": "Test connection",
+    "wizarr": "Test Wizarr connection"
+  },
+  "toast": {
+    "discoveryFinished": "Discovery finished.",
+    "discoverySelectionApplied": "Discovery selection applied to the form.",
+    "fixFieldsBeforeContinuing": "Please fix the highlighted fields before continuing.",
+    "fixFieldsBeforeFinishing": "Please fix the highlighted fields before finishing.",
+    "keyCandidateCopied": "Key candidate copied to clipboard.",
+    "setupComplete": "Setup complete — starting the Discord bot.",
+    "switchedToRoleBased": "Switched to role-based channel access."
+  },
+  "toggle": {
+    "disabled": "Disabled",
+    "enabled": "Enabled"
+  },
+  "validation": {
+    "httpUrl": "{{label}} must be an http(s) URL.",
+    "numericIdList": "{{label}} must be a comma-separated list of numeric IDs.",
+    "required": "{{label}} is required.",
+    "validHttpUrl": "{{label}} must be a valid http(s) URL.",
+    "wholeNumber": "{{label}} must be a whole number."
+  },
+  "values": {
+    "no": "No",
+    "yes": "Yes"
+  }
+}

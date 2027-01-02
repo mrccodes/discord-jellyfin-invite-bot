@@ -1,0 +1,4 @@
+# JSON catalogs and metadata use LF endings on every platform so house-style
+# checks (sorted keys, 2-space indent, LF, trailing newline) pass on Windows
+# checkouts with core.autocrlf=true.
+*.json text eol=lf

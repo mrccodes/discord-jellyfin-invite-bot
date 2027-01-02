@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { Layout } from "./components/Layout";
@@ -19,13 +20,14 @@ import UsersPage from "./pages/UsersPage";
 import WebhooksPage from "./pages/WebhooksPage";
 
 export function AppRoutes() {
+  const { t } = useTranslation("common");
   const { session, loading, error, refresh } = useSession();
 
   if (loading && !session) {
     return (
       <div className="fullscreen-loader" role="status">
         <div className="spinner" aria-hidden="true" />
-        <span>Connecting to usherr…</span>
+        <span>{t("app.connecting")}</span>
       </div>
     );
   }
@@ -34,14 +36,11 @@ export function AppRoutes() {
     return (
       <div className="auth-gate">
         <div className="card auth-card">
-          <h1>Could not reach usherr</h1>
-          <p className="muted">{error || "The Web UI server did not respond."}</p>
-          <p className="help-text">
-            Your configuration and setup progress are stored on the server. Retrying is safe — the
-            client also automatically retries transient network errors.
-          </p>
+          <h1>{t("app.unreachableTitle")}</h1>
+          <p className="muted">{error || t("app.unreachableDetail")}</p>
+          <p className="help-text">{t("app.help")}</p>
           <button type="button" className="btn btn-primary" onClick={() => void refresh()}>
-            Retry connection
+            {t("app.retryConnection")}
           </button>
         </div>
       </div>

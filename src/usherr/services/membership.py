@@ -8,10 +8,11 @@ from collections.abc import Sequence
 from ..clients.http import ApiError
 from ..clock import Clock
 from ..config import Settings
+from ..i18n import translate
 from ..models import DmFailed, OperationResult, TargetUser
 from ..notifications import Notifier
 from ..state import Repository
-from . import discord_payload
+from . import discord_payload, user_locale
 from .onboarding import OnboardingService
 from .webhooks import WebhookService
 
@@ -38,9 +39,19 @@ class MembershipService:
         self.onboarding = onboarding
 
     async def on_member_join(self, target: TargetUser) -> OperationResult:
+        admin_locale = self.settings.discord_locale
+        fallback_locale = self.settings.discord_locale
         uid = str(target.discord_id)
         if target.is_bot or (self.settings.guild_id and not target.in_guild):
-            return OperationResult(ok=True, summary="Ignored member join", user_facing="")
+            return OperationResult(
+                ok=True,
+                summary=translate(
+                    "bot.membership.summary.ignored_join",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing="",
+            )
 
         await self.webhooks.emit(
             "member.joined",
@@ -58,26 +69,58 @@ class MembershipService:
 
         if await self.repo.is_blocklisted(uid):
             await self.notifier.notify_admin(
-                f"🚫 Blocklisted user <@{uid}> (`{target.username}`) rejoined; no invite sent."
+                translate(
+                    "bot.membership.admin.blocklisted_rejoin",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                    uid=uid,
+                    username=target.username,
+                )
             )
             return OperationResult(
                 ok=True,
-                summary="Blocklisted user rejoined; no invite sent",
+                summary=translate(
+                    "bot.membership.summary.blocklisted_rejoin",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                ),
                 user_facing="",
             )
 
         if not self.settings.auto_invite:
-            return OperationResult(ok=True, summary="Auto-invite disabled", user_facing="")
+            return OperationResult(
+                ok=True,
+                summary=translate(
+                    "bot.membership.summary.auto_invite_disabled",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing="",
+            )
 
         user = await self.repo.get_user(uid)
         inv = await self.repo.get_invitation(uid)
         user_status = str((user or {}).get("status") or "")
         inv_status = str((inv or {}).get("status") or "")
         if user_status == "mapped":
-            return OperationResult(ok=True, summary="Already mapped", user_facing="")
+            return OperationResult(
+                ok=True,
+                summary=translate(
+                    "bot.membership.summary.already_mapped",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing="",
+            )
         if user_status == "used":
             return OperationResult(
-                ok=True, summary="Invite already used; finishing link", user_facing=""
+                ok=True,
+                summary=translate(
+                    "bot.membership.summary.invite_used",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing="",
             )
         if inv is not None and inv_status == "pending" and inv.get("wizarr_invite_id") is not None:
             live = await self.onboarding.get_live_invitation(
@@ -92,10 +135,12 @@ class MembershipService:
                         url = ""
                     if url:
                         await self.repo.update_invitation_by_id(inv["id"], invite_url=url)
+                        target_locale = await user_locale(self.repo, self.settings, uid)
                         text = self.onboarding.invite_dm_text(
                             target,
                             url,
                             expires_days=self.settings.wizarr_expires_days,
+                            locale=target_locale,
                         )
                         await self.notifier.send_dm(uid, text)
                         log.info(
@@ -104,7 +149,13 @@ class MembershipService:
                             target.username,
                         )
                         return OperationResult(
-                            ok=True, summary="Pending invite re-sent", user_facing=""
+                            ok=True,
+                            summary=translate(
+                                "bot.membership.summary.pending_resent",
+                                locale=admin_locale,
+                                fallback_locale=fallback_locale,
+                            ),
+                            user_facing="",
                         )
                 elif live_status == "used":
                     used_by = live.get("used_by")
@@ -125,7 +176,11 @@ class MembershipService:
                     )
                     return OperationResult(
                         ok=True,
-                        summary="Invite already used; finishing link",
+                        summary=translate(
+                            "bot.membership.summary.invite_used",
+                            locale=admin_locale,
+                            fallback_locale=fallback_locale,
+                        ),
                         user_facing="",
                     )
 
@@ -137,24 +192,65 @@ class MembershipService:
         except DmFailed:
             log.info("auto-invite: %s (%s) has DMs closed", uid, target.username)
             await self.notifier.notify_admin(
-                f"ℹ️ New member <@{uid}> (`{target.username}`) joined but I couldn't "
-                "DM their invite (DMs closed). They can run `/invite` once DMs are open."
+                translate(
+                    "bot.membership.admin.dm_closed",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                    uid=uid,
+                    username=target.username,
+                )
             )
             return OperationResult(
-                ok=False, summary="Auto-invite failed (DMs closed)", user_facing=""
+                ok=False,
+                summary=translate(
+                    "bot.membership.summary.auto_invite_failed_dm_closed",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing="",
             )
         except ApiError as exc:
             log.warning("auto-invite failed for %s (%s): %s", uid, target.username, exc)
             await self.notifier.notify_admin(
-                f"⚠️ Auto-invite for new member <@{uid}> (`{target.username}`) failed: {exc}"
+                translate(
+                    "bot.membership.admin.auto_invite_failed",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                    uid=uid,
+                    username=target.username,
+                    error=exc,
+                )
             )
-            return OperationResult(ok=False, summary="Auto-invite failed", user_facing="")
+            return OperationResult(
+                ok=False,
+                summary=translate(
+                    "bot.membership.summary.auto_invite_failed",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing="",
+            )
         except Exception as exc:
             log.exception("auto-invite failed for %s (%s)", uid, target.username)
             await self.notifier.notify_admin(
-                f"⚠️ Auto-invite for new member <@{uid}> (`{target.username}`) failed: {exc}"
+                translate(
+                    "bot.membership.admin.auto_invite_failed",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                    uid=uid,
+                    username=target.username,
+                    error=exc,
+                )
             )
-            return OperationResult(ok=False, summary="Auto-invite failed", user_facing="")
+            return OperationResult(
+                ok=False,
+                summary=translate(
+                    "bot.membership.summary.auto_invite_failed",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing="",
+            )
 
     async def on_member_leave(self, target: TargetUser) -> None:
         await self.webhooks.emit(

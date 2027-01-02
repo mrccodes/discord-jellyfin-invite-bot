@@ -1,0 +1,52 @@
+{
+  "guestpass": {
+    "description": "Grant a member a temporary guest pass for a duration (admin only)",
+    "params": {
+      "member": "Discord member to grant guest access",
+      "reason": "Optional reason recorded in the audit log"
+    }
+  },
+  "invite": {
+    "description": "Get a personal invite link for the media server (sent via DM)",
+    "params": {
+      "user": "Member to invite (admin only)"
+    }
+  },
+  "kick": {
+    "description": "Kick a member and remove their media accounts (admin only)",
+    "params": {
+      "confirm": "Set true to actually execute (preview otherwise)",
+      "member": "Discord member to kick",
+      "reason": "Optional reason recorded in the audit log"
+    }
+  },
+  "link_existing": {
+    "description": "Link a Discord member to an existing Seerr user without an invite (admin only)",
+    "params": {
+      "member": "Discord member to link",
+      "seerr_user": "Seerr username, display name, email, or numeric user id"
+    }
+  },
+  "shared": {
+    "duration": "e.g. 30m, 12h, 7d, 2w, 1d12h"
+  },
+  "suspend": {
+    "description": "Suspend a member's Jellyfin access for a duration (admin only)",
+    "params": {
+      "member": "Discord member to suspend",
+      "reason": "Optional reason recorded in the audit log"
+    }
+  },
+  "unblock": {
+    "description": "Remove a member from the blocklist (admin only)",
+    "params": {
+      "member": "Discord member to unblock"
+    }
+  },
+  "unsuspend": {
+    "description": "End a member's active Jellyfin suspension (admin only)",
+    "params": {
+      "member": "Discord member to unsuspend"
+    }
+  }
+}

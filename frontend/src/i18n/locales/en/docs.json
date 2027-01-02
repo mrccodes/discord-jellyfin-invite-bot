@@ -1,0 +1,94 @@
+{
+  "actions": {
+    "clear": "Clear",
+    "retry": "Retry"
+  },
+  "aiDisclaimer": {
+    "body": "The code in this project was written and tested by AI — DeepSeek V4.1 Flash, GLM-5.2, and Hy4.1 Flash — with architecture review passes, and has not been thoroughly reviewed or tested by hand. It works for the maintainer's setup, but it may have bugs or security issues, so please look it over before running it on your own server.",
+    "label": "AI disclaimer:"
+  },
+  "content": {
+    "eyebrow": "Documentation",
+    "label": "Document content",
+    "loading": "Loading document…",
+    "selectPrompt": "Select a document from the sidebar."
+  },
+  "description": "Search, browse and read the in-app guides. Everything is bundled with usherr — no external site required.",
+  "empty": "No documentation files are available.",
+  "eyebrow": "Help & reference",
+  "fallbackNotice": {
+    "after": ".",
+    "before": "This page is not yet available in {{language}}. Showing the English version — help translate it on the",
+    "link": "Translate page"
+  },
+  "loading": "Loading documentation…",
+  "nav": {
+    "label": "Documentation navigation",
+    "pagesLabel": "Documentation pages"
+  },
+  "search": {
+    "label": "Search documentation",
+    "noMatches": "No documents match “{{query}}”.",
+    "placeholder": "Search titles and content…",
+    "searching": "Searching document contents…"
+  },
+  "sections": {
+    "documentation": "Documentation",
+    "gettingStarted": "Getting Started",
+    "guides": "Guides",
+    "overview": "Overview",
+    "reference": "Reference"
+  },
+  "title": "Documentation",
+  "toc": {
+    "label": "On this page",
+    "title": "On this page"
+  },
+  "translate": {
+    "allDocs": "All docs",
+    "catalogMap": {
+      "discordBot": "Discord bot responses and direct messages: src/usherr/locales/<tag>/bot.json and cogs.json.",
+      "identifiers": "Translate values only. Never translate keys, placeholders, setting keys, environment variables, CLI flags, slash command names, webhook event names, payload keys, URLs or service names.",
+      "inAppDocs": "In-app documentation: src/usherr/webui/docs/<slug>.<tag>.md (optional per file) and translations.<tag>.md.",
+      "notificationsErrorsHelp": "Notifications, error messages and help texts: src/usherr/locales/<tag>/bot.json, cogs.json, api.json and cli.json plus validation and help keys in the Web UI catalogs.",
+      "settingsAdmin": "Settings and administration: frontend/src/i18n/locales/<tag>/settings.json and settings keys in src/usherr/locales/<tag>/api.json.",
+      "setupWizard": "Setup wizard: frontend/src/i18n/locales/<tag>/setup.json and matching setup-check keys in src/usherr/locales/<tag>/api.json.",
+      "slashCommands": "Slash command descriptions: src/usherr/locales/<tag>/commands.json (Discord locale mapping in discord_locales.json).",
+      "title": "Where translations live",
+      "webUi": "Web UI and dashboard: frontend/src/i18n/locales/<tag>/ JSON files (common, dashboard and docs) plus meta.json."
+    },
+    "description": "Help more people set up usherr in their own language.",
+    "docsRules": {
+      "description": "Translated docs are optional per file and use <slug>.<tag>.md (for example getting-started.de-DE.md). Untranslated pages fall back to English with a notice; internal links written as /docs/<base> resolve to the translated slug when available and otherwise to English.",
+      "title": "Documentation rules"
+    },
+    "fallbackNotice": "This translation guide is not yet available in {{language}}. Showing the English version.",
+    "languages": {
+      "canonicalTagNote": "The same canonical locale tag covers the Web UI catalogs, the backend and Discord message catalogs and the in-app docs for that language.",
+      "columns": {
+        "language": "Language",
+        "status": "Status"
+      },
+      "docsCoverage": "{{translated}} of {{total}} docs translated",
+      "docsFallback": "No localized docs yet — {{total}} docs fall back to English",
+      "docsUnknown": "Documentation coverage unavailable",
+      "sourceDocs": "Source language — {{total}} docs available",
+      "title": "Languages"
+    },
+    "loading": "Loading translation guide…",
+    "localeSettings": {
+      "description": "Admins configure two settings that never affect each other. webui.default_locale sets the default language for Web UI API text such as setting labels, setup checks and error messages; the dashboard interface language is a browser preference that overrides API text per request. discord.locale sets the default language for the Discord bot's automated DMs, admin notices and slash-command fallback. Automated DMs use the recipient's stored Discord language first, then discord.locale, then English.",
+      "title": "Two independent language settings"
+    },
+    "title": "Translate usherr",
+    "workflow": {
+      "accept": "After reviewing the wording, run npm run i18n:accept-review <tag> to record the reviewed English source hashes in review-state.json.",
+      "check": "Run npm run i18n:check to validate hard rules (invalid JSON, placeholder or plural errors, docs tag drift) and npm run i18n:report to see completion, missing, obsolete and needs-review counts.",
+      "copy": "Copy the English catalog folders to your canonical tag, translate only values, and add optional docs named <slug>.<tag>.md.",
+      "issue": "Open an issue titled Translation: <Language> first so work is not duplicated and the canonical tag is agreed (for example de-DE for German).",
+      "pr": "Run the frontend and backend tests, then open one focused pull request. Partial locales are welcome: missing keys and docs fall back to English.",
+      "review": "Tool-assisted drafts are allowed only when a fluent speaker personally reviews and owns the final wording; raw machine-translated dumps and AI-generated language packs are rejected.",
+      "title": "Human review workflow"
+    }
+  }
+}

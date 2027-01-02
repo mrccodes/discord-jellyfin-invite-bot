@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import { api } from "../api/client";
 import type { DeliveryRecord, WebhookRecord } from "../api/types";
 import { useToast } from "../components/ToastProvider";
 import { useJob } from "../hooks/useJob";
-import { ALL_EVENTS, EVENT_CATALOG, previewWebhookPayload } from "../utils/events";
+import {
+  ALL_EVENTS,
+  EVENT_CATALOG,
+  eventGroupLabel,
+  eventLabel,
+  previewWebhookPayload,
+  type WebhookEventGroup,
+} from "../utils/events";
 import { errorToMessage, formatDate } from "../utils/format";
 import {
   formToPayload,
@@ -16,16 +24,6 @@ import {
   type WebhookFormErrors,
   type WebhookFormState,
 } from "../utils/webhooks";
-
-const EVENT_GROUPS = (() => {
-  const groups: Array<{ group: string; items: typeof EVENT_CATALOG }> = [];
-  for (const event of EVENT_CATALOG) {
-    const existing = groups.find((entry) => entry.group === event.group);
-    if (existing) existing.items.push(event);
-    else groups.push({ group: event.group, items: [event] });
-  }
-  return groups;
-})();
 
 function unwrapWebhookResponse(raw: unknown): WebhookRecord {
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
@@ -59,6 +57,7 @@ function errorId(field: keyof WebhookFormErrors): string {
 }
 
 export default function WebhooksPage() {
+  const { t, i18n } = useTranslation("webhooks");
   const { pushToast } = useToast();
   const { pollJob } = useJob(900);
   const [webhooks, setWebhooks] = useState<WebhookRecord[]>([]);
@@ -76,6 +75,28 @@ export default function WebhooksPage() {
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [showSecret, setShowSecret] = useState(false);
+
+  const eventGroups = useMemo(() => {
+    const groups: Array<{
+      group: WebhookEventGroup;
+      label: string;
+      items: Array<{ name: string; label: string }>;
+    }> = [];
+    for (const event of EVENT_CATALOG) {
+      const existing = groups.find((entry) => entry.group === event.group);
+      const item = { name: event.name, label: eventLabel(event.name) };
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        groups.push({
+          group: event.group,
+          label: eventGroupLabel(event.group),
+          items: [item],
+        });
+      }
+    }
+    return groups;
+  }, [i18n.language]);
 
   const loadWebhooks = useCallback(async () => {
     setListLoading(true);
@@ -108,7 +129,10 @@ export default function WebhooksPage() {
     void loadDeliveries();
   }, [loadWebhooks, loadDeliveries]);
 
-  const preview = useMemo(() => previewWebhookPayload(form.payload), [form.payload]);
+  const preview = useMemo(
+    () => previewWebhookPayload(form.payload),
+    [form.payload, i18n.language],
+  );
   const editingWebhook = useMemo(
     () => webhooks.find((item) => item.id === editingId) || null,
     [webhooks, editingId],
@@ -194,7 +218,7 @@ export default function WebhooksPage() {
     const found = validateWebhookForm(form);
     setErrors(found);
     if (Object.keys(found).length > 0) {
-      pushToast("Fix the highlighted webhook fields before saving.", "error");
+      pushToast(t("toast.fixFields"), "error");
       return;
     }
     setSaving(true);
@@ -211,7 +235,7 @@ export default function WebhooksPage() {
         );
         setEditingId(nextId);
         setForm(webhookToForm({ ...saved, id: nextId }));
-        pushToast("Webhook updated.", "success");
+        pushToast(t("toast.updated"), "success");
       } else {
         const response = unwrapWebhookResponse(await api.createWebhook(payload));
         const saved = response.name
@@ -220,7 +244,7 @@ export default function WebhooksPage() {
         setWebhooks((current) => [...current, saved]);
         setEditingId(saved.id || null);
         setForm(webhookToForm(saved));
-        pushToast("Webhook created.", "success");
+        pushToast(t("toast.created"), "success");
       }
       setErrors({});
     } catch (caught) {
@@ -236,7 +260,7 @@ export default function WebhooksPage() {
       setWebhooks((current) => current.filter((item) => item.id !== id));
       setConfirmDeleteId(null);
       if (editingId === id) startNew();
-      pushToast("Webhook deleted.", "success");
+      pushToast(t("toast.deleted"), "success");
     } catch (caught) {
       pushToast(errorToMessage(caught), "error");
     }
@@ -248,17 +272,16 @@ export default function WebhooksPage() {
     try {
       const response = await api.testWebhook(webhook.id);
       const jobId = response?.job_id || response?.id;
-      if (!jobId) throw new Error("Test webhook did not return a job id.");
+      if (!jobId) throw new Error(t("test.noJobId"));
       const job = await pollJob(String(jobId));
-      let summary = "Test delivery completed.";
+      let summary = t("test.completed");
       if (job.result !== undefined && job.result !== null) {
-        summary =
-          typeof job.result === "string"
-            ? `Test delivery: ${job.result}`
-            : `Test delivery: ${JSON.stringify(job.result)}`;
+        const resultText =
+          typeof job.result === "string" ? job.result : JSON.stringify(job.result);
+        summary = t("test.delivery", { result: resultText });
       }
       setTestMessage(summary);
-      pushToast("Test webhook completed.", "success");
+      pushToast(t("toast.testCompleted"), "success");
       void loadDeliveries();
     } catch (caught) {
       const message = errorToMessage(caught);
@@ -274,7 +297,7 @@ export default function WebhooksPage() {
     setRetryingId(key);
     try {
       await api.retryDelivery(delivery.id);
-      pushToast("Delivery retry requested.", "success");
+      pushToast(t("toast.retryRequested"), "success");
       await loadDeliveries();
     } catch (caught) {
       pushToast(errorToMessage(caught), "error");
@@ -287,16 +310,18 @@ export default function WebhooksPage() {
     <div className="page webhooks-page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Webhooks</p>
-          <h1>Outbound webhooks</h1>
+          <p className="eyebrow">{t("page.eyebrow")}</p>
+          <h1>{t("page.title")}</h1>
           <p className="muted">
-            Deliver signed event payloads to n8n or any HTTP endpoint. Templates resolve{" "}
-            <code>{"${event.type}"}</code> and <code>{"${data.*}"}</code> placeholders.
+            {t("page.descriptionLead")}{" "}
+            <code>{"${event.type}"}</code>{" "}
+            {t("page.descriptionAnd")}{" "}
+            <code>{"${data.*}"}</code> {t("page.descriptionTail")}
           </p>
         </div>
         <div className="button-row">
           <button type="button" className="btn btn-secondary" onClick={startNew}>
-            New webhook
+            {t("actions.new")}
           </button>
         </div>
       </div>
@@ -304,14 +329,14 @@ export default function WebhooksPage() {
       <div className="webhooks-layout">
         <section className="card info-card" aria-labelledby="webhook-list-heading">
           <div className="setting-header">
-            <h2 id="webhook-list-heading">Configured webhooks</h2>
+            <h2 id="webhook-list-heading">{t("list.heading")}</h2>
             <button
               type="button"
               className="btn btn-secondary btn-small"
               onClick={() => void loadWebhooks()}
               disabled={listLoading}
             >
-              {listLoading ? "Loading…" : "Refresh"}
+              {listLoading ? t("actions.loading") : t("actions.refresh")}
             </button>
           </div>
           {listError && (
@@ -322,19 +347,19 @@ export default function WebhooksPage() {
                 className="btn btn-secondary btn-small"
                 onClick={() => void loadWebhooks()}
               >
-                Retry
+                {t("actions.retry")}
               </button>
             </div>
           )}
           {listLoading && webhooks.length === 0 && !listError && (
             <div className="loading-row">
               <div className="spinner" aria-hidden="true" />
-              <span>Loading webhooks…</span>
+              <span>{t("list.loading")}</span>
             </div>
           )}
           {!listLoading && !listError && webhooks.length === 0 && (
             <p className="muted">
-              No webhooks yet. Fill in the editor to create your first endpoint.
+              {t("list.empty")}
             </p>
           )}
           <ul className="webhook-list">
@@ -349,9 +374,13 @@ export default function WebhooksPage() {
                     <div>
                       <strong>{webhook.name}</strong>
                       <span className={`badge ${webhook.enabled ? "badge-success" : "badge-muted"}`}>
-                        {webhook.enabled ? "Enabled" : "Disabled"}
+                        {webhook.enabled
+                          ? t("status.enabled")
+                          : t("status.disabled")}
                       </span>
-                      {webhook.gate && <span className="badge badge-warn">Gate</span>}
+                      {webhook.gate && (
+                        <span className="badge badge-warn">{t("list.gateBadge")}</span>
+                      )}
                     </div>
                     <span className="badge badge-muted mono">{webhook.method}</span>
                   </div>
@@ -369,7 +398,7 @@ export default function WebhooksPage() {
                       className="btn btn-secondary btn-small"
                       onClick={() => startEdit(webhook)}
                     >
-                      Edit
+                      {t("actions.edit")}
                     </button>
                     <button
                       type="button"
@@ -377,7 +406,9 @@ export default function WebhooksPage() {
                       onClick={() => void sendTest(webhook)}
                       disabled={testingId !== null}
                     >
-                      {testingId === webhook.id ? "Testing…" : "Send test"}
+                      {testingId === webhook.id
+                        ? t("actions.testing")
+                        : t("actions.sendTest")}
                     </button>
                     {confirmDeleteId === webhook.id ? (
                       <>
@@ -386,14 +417,14 @@ export default function WebhooksPage() {
                           className="btn btn-danger btn-small"
                           onClick={() => void removeWebhook(webhook.id)}
                         >
-                          Confirm delete
+                          {t("actions.confirmDelete")}
                         </button>
                         <button
                           type="button"
                           className="btn btn-ghost btn-small"
                           onClick={() => setConfirmDeleteId(null)}
                         >
-                          Cancel
+                          {t("actions.cancel")}
                         </button>
                       </>
                     ) : (
@@ -402,7 +433,7 @@ export default function WebhooksPage() {
                         className="btn btn-ghost btn-small"
                         onClick={() => setConfirmDeleteId(webhook.id)}
                       >
-                        Delete
+                        {t("actions.delete")}
                       </button>
                     )}
                   </div>
@@ -415,11 +446,13 @@ export default function WebhooksPage() {
         <section className="card info-card webhook-editor" aria-labelledby="webhook-editor-heading">
           <div className="setting-header">
             <h2 id="webhook-editor-heading">
-              {editingId !== null ? "Edit webhook" : "New webhook"}
+              {editingId !== null
+                ? t("editor.titleEdit")
+                : t("actions.new")}
             </h2>
             {editingId !== null && (
               <button type="button" className="btn btn-ghost btn-small" onClick={startNew}>
-                Start new
+                {t("actions.startNew")}
               </button>
             )}
           </div>
@@ -428,7 +461,7 @@ export default function WebhooksPage() {
             <div className="form-row">
               <div className="field">
                 <label className="setting-label" htmlFor="webhook-name">
-                  Name <span className="required-mark">*</span>
+                  {t("form.nameLabel")} <span className="required-mark">*</span>
                 </label>
                 <input
                   id="webhook-name"
@@ -445,11 +478,11 @@ export default function WebhooksPage() {
                     {errors.name}
                   </p>
                 )}
-                <p className="help-text">Letters, digits, dots, underscores and dashes only.</p>
+                <p className="help-text">{t("form.nameHelp")}</p>
               </div>
               <div className="field field-narrow">
                 <label className="setting-label" htmlFor="webhook-method">
-                  Method
+                  {t("form.methodLabel")}
                 </label>
                 <select
                   id="webhook-method"
@@ -478,12 +511,16 @@ export default function WebhooksPage() {
                 onChange={(event) => setField("enabled", event.target.checked)}
               />
               <span className="switch-track" aria-hidden="true" />
-              <span>{form.enabled ? "Enabled" : "Disabled"}</span>
+              <span>
+                {form.enabled
+                  ? t("status.enabled")
+                  : t("status.disabled")}
+              </span>
             </label>
 
             <div className="field">
               <label className="setting-label" htmlFor="webhook-url">
-                URL <span className="required-mark">*</span>
+                {t("form.urlLabel")} <span className="required-mark">*</span>
               </label>
               <input
                 id="webhook-url"
@@ -501,14 +538,15 @@ export default function WebhooksPage() {
                 </p>
               )}
               <p className="help-text">
-                URL values can include <code>{"${ENV_VAR}"}</code> references. They are expanded
-                at delivery time and never stored expanded when encryption is enabled.
+                {t("form.urlHelpLead")}{" "}
+                <code>{"${ENV_VAR}"}</code>{" "}
+                {t("form.urlHelpTail")}
               </p>
             </div>
 
             <fieldset className="fieldset">
               <legend className="setting-label">
-                Events <span className="required-mark">*</span>
+                {t("form.eventsLabel")} <span className="required-mark">*</span>
               </legend>
               {errors.events && (
                 <p className="field-error" id={errorId("events")} role="alert">
@@ -522,12 +560,12 @@ export default function WebhooksPage() {
                   onChange={() => toggleEvent(ALL_EVENTS)}
                 />
                 <span>
-                  All events <code>*</code>
+                  {t("form.allEvents")} <code>*</code>
                 </span>
               </label>
-              {EVENT_GROUPS.map((group) => (
+              {eventGroups.map((group) => (
                 <div className="event-group" key={group.group}>
-                  <h3>{group.group}</h3>
+                  <h3>{group.label}</h3>
                   <div className="event-grid">
                     {group.items.map((event) => (
                       <label className="checkbox-row" key={event.name}>
@@ -551,7 +589,7 @@ export default function WebhooksPage() {
 
             <div className="field">
               <label className="setting-label" htmlFor="webhook-secret">
-                Signing secret
+                {t("form.secretLabel")}
               </label>
               <div className="input-row">
                 <input
@@ -562,8 +600,8 @@ export default function WebhooksPage() {
                   onChange={(event) => setField("secret", event.target.value)}
                   placeholder={
                     editingId !== null
-                      ? "Leave blank to keep the existing secret"
-                      : "Optional HMAC signing secret"
+                      ? t("form.secretPlaceholderExisting")
+                      : t("form.secretPlaceholderNew")
                   }
                   autoComplete="off"
                 />
@@ -572,27 +610,29 @@ export default function WebhooksPage() {
                   className="btn btn-secondary"
                   onClick={() => setShowSecret((value) => !value)}
                 >
-                  {showSecret ? "Hide" : "Show"}
+                  {showSecret
+                    ? t("form.secretHide")
+                    : t("form.secretShow")}
                 </button>
               </div>
               <p className="help-text">
                 {editingId !== null
-                  ? "Existing secrets are never returned by the API. Leave blank to keep the current secret, or type a new value to replace it."
-                  : "Used to sign deliveries with an HMAC signature header. The secret is stored encrypted when encryption is enabled."}
+                  ? t("form.secretHelpExisting")
+                  : t("form.secretHelpNew")}
               </p>
             </div>
 
             <div className="field">
               <div className="setting-header">
-                <span className="setting-label">Headers</span>
+                <span className="setting-label">{t("form.headersLabel")}</span>
                 <button type="button" className="btn btn-secondary btn-small" onClick={addHeader}>
-                  Add header
+                  {t("form.addHeader")}
                 </button>
               </div>
               <p className="help-text">
-                Header values can reference environment variables with{" "}
-                <code>{"${ENV_VAR}"}</code>; they are expanded at delivery time and never stored
-                expanded when encryption is enabled.
+                {t("form.headerHelpLead")}{" "}
+                <code>{"${ENV_VAR}"}</code>
+                {t("form.headerHelpTail")}
               </p>
               {errors.headers && (
                 <p className="field-error" role="alert">
@@ -600,14 +640,14 @@ export default function WebhooksPage() {
                 </p>
               )}
               {form.headers.length === 0 && (
-                <p className="muted small">No custom headers.</p>
+                <p className="muted small">{t("form.noHeaders")}</p>
               )}
               {form.headers.map((header, index) => (
                 <div className="header-row" key={index}>
                   <input
                     className="input"
                     type="text"
-                    aria-label={`Header ${index + 1} name`}
+                    aria-label={t("form.headerNameAria", { index: index + 1 })}
                     placeholder="Authorization"
                     value={header.key}
                     onChange={(event) => updateHeader(index, "key", event.target.value)}
@@ -615,7 +655,7 @@ export default function WebhooksPage() {
                   <input
                     className="input"
                     type="text"
-                    aria-label={`Header ${index + 1} value`}
+                    aria-label={t("form.headerValueAria", { index: index + 1 })}
                     placeholder="${N8N_AUTH_HEADER}"
                     value={header.value}
                     onChange={(event) => updateHeader(index, "value", event.target.value)}
@@ -625,7 +665,7 @@ export default function WebhooksPage() {
                     className="btn btn-ghost btn-small"
                     onClick={() => removeHeader(index)}
                   >
-                    Remove
+                    {t("form.removeHeader")}
                   </button>
                 </div>
               ))}
@@ -634,7 +674,7 @@ export default function WebhooksPage() {
             <div className="form-row">
               <div className="field">
                 <label className="setting-label" htmlFor="webhook-timeout">
-                  Timeout (seconds)
+                  {t("form.timeoutLabel")}
                 </label>
                 <input
                   id="webhook-timeout"
@@ -653,7 +693,7 @@ export default function WebhooksPage() {
               </div>
               <div className="field">
                 <label className="setting-label" htmlFor="webhook-retries">
-                  Retries
+                  {t("form.retriesLabel")}
                 </label>
                 <input
                   id="webhook-retries"
@@ -680,11 +720,11 @@ export default function WebhooksPage() {
                   onChange={(event) => setField("gate", event.target.checked)}
                 />
                 <span className="switch-track" aria-hidden="true" />
-                <span>Gate onboarding on this webhook</span>
+                <span>{t("form.gateLabel")}</span>
               </label>
               <div className="field field-narrow">
                 <label className="setting-label" htmlFor="webhook-gate-failure">
-                  On gate failure
+                  {t("form.gateFailureLabel")}
                 </label>
                 <select
                   id="webhook-gate-failure"
@@ -698,20 +738,20 @@ export default function WebhooksPage() {
                   }
                   disabled={!form.gate}
                 >
-                  <option value="block">Block onboarding</option>
-                  <option value="continue">Continue anyway</option>
+                  <option value="block">{t("form.gateFailureBlock")}</option>
+                  <option value="continue">{t("form.gateFailureContinue")}</option>
                 </select>
               </div>
             </div>
             <p className="help-text">
-              Gate webhooks run synchronously before onboarding proceeds (for example VPN account
-              creation in n8n). <code>block</code> stops onboarding if delivery fails;{" "}
-              <code>continue</code> records the failure and lets onboarding proceed.
+              {t("form.gateHelpLead")}{" "}
+              <code>block</code> {t("form.gateHelpBlock")}{" "}
+              <code>continue</code> {t("form.gateHelpContinue")}
             </p>
 
             <div className="field">
               <label className="setting-label" htmlFor="webhook-payload">
-                JSON payload template
+                {t("form.payloadLabel")}
               </label>
               <textarea
                 id="webhook-payload"
@@ -728,28 +768,30 @@ export default function WebhooksPage() {
                 </p>
               )}
               <p className="help-text">
-                Leave blank to send the full event envelope. Use{" "}
-                <code>{"${event.type}"}</code>, <code>{"${event.id}"}</code> and{" "}
-                <code>{"${data.*}"}</code> placeholders inside string values.
+                {t("form.payloadHelpLead")}{" "}
+                <code>{"${event.type}"}</code>,{" "}
+                <code>{"${event.id}"}</code> {t("form.payloadHelpAnd")}{" "}
+                <code>{"${data.*}"}</code> {t("form.payloadHelpTail")}
               </p>
               <p className="help-text webhook-relay-note">
-                Gate hooks (<code>onboarding.requested</code>) can return{" "}
+                {t("form.relayLead")}
+                <code>onboarding.requested</code>
+                {t("form.relayReturn")}{" "}
                 <code>
                   {
                     '{"dm_message": "...", "dm_files": [{"filename": "usherr.conf", "content_base64": "..."}]}'
                   }
                 </code>{" "}
-                and usherr attaches those files to the member&apos;s onboarding DM (max 5 files /
-                7 MiB).{" "}
+                {t("form.relayAttach")}{" "}
                 <Link to="/docs/webhooks#response-relay-contract">
-                  See the full VPN/n8n walkthrough
+                  {t("form.relayLink")}
                 </Link>
                 .
               </p>
             </div>
 
             <div className="payload-preview">
-              <h3>Sample preview</h3>
+              <h3>{t("preview.heading")}</h3>
               {preview.ok ? (
                 <pre className="code-block" data-testid="webhook-preview">
                   {preview.output}
@@ -769,7 +811,11 @@ export default function WebhooksPage() {
 
             <div className="button-row webhook-form-actions">
               <button type="submit" className="btn btn-primary" disabled={saving}>
-                {saving ? "Saving…" : editingId !== null ? "Save changes" : "Create webhook"}
+                {saving
+                  ? t("actions.saving")
+                  : editingId !== null
+                    ? t("actions.saveChanges")
+                    : t("actions.create")}
               </button>
               {editingId !== null && editingWebhook && (
                 <button
@@ -778,16 +824,17 @@ export default function WebhooksPage() {
                   onClick={() => void sendTest(editingWebhook)}
                   disabled={testingId !== null}
                 >
-                  {testingId === editingWebhook.id ? "Sending test…" : "Send test event"}
+                  {testingId === editingWebhook.id
+                    ? t("actions.sendingTest")
+                    : t("actions.sendTestEvent")}
                 </button>
               )}
               <button type="button" className="btn btn-ghost" onClick={startNew}>
-                Reset
+                {t("actions.reset")}
               </button>
             </div>
             <p className="help-text">
-              Save the webhook before sending a test event; unsaved edits are not included in the
-              test delivery.
+              {t("form.saveBeforeTestHelp")}
             </p>
           </form>
         </section>
@@ -795,14 +842,16 @@ export default function WebhooksPage() {
 
       <section className="card info-card" aria-labelledby="deliveries-heading">
         <div className="setting-header">
-          <h2 id="deliveries-heading">Delivery history</h2>
+          <h2 id="deliveries-heading">{t("deliveries.heading")}</h2>
           <button
             type="button"
             className="btn btn-secondary btn-small"
             onClick={() => void loadDeliveries()}
             disabled={deliveriesLoading}
           >
-            {deliveriesLoading ? "Refreshing…" : "Refresh deliveries"}
+            {deliveriesLoading
+              ? t("actions.refreshing")
+              : t("actions.refreshDeliveries")}
           </button>
         </div>
         {deliveriesError && (
@@ -813,31 +862,31 @@ export default function WebhooksPage() {
               className="btn btn-secondary btn-small"
               onClick={() => void loadDeliveries()}
             >
-              Retry
+              {t("actions.retry")}
             </button>
           </div>
         )}
         {deliveries.length === 0 && !deliveriesLoading && !deliveriesError ? (
-          <p className="muted">No deliveries recorded yet.</p>
+          <p className="muted">{t("deliveries.empty")}</p>
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <caption className="sr-only">Webhook delivery history</caption>
+              <caption className="sr-only">{t("deliveries.caption")}</caption>
               <thead>
                 <tr>
-                  <th scope="col">Time</th>
-                  <th scope="col">Webhook</th>
-                  <th scope="col">Event</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Attempts</th>
-                  <th scope="col">Last error</th>
-                  <th scope="col">Actions</th>
+                  <th scope="col">{t("deliveries.columns.time")}</th>
+                  <th scope="col">{t("deliveries.columns.webhook")}</th>
+                  <th scope="col">{t("deliveries.columns.event")}</th>
+                  <th scope="col">{t("deliveries.columns.status")}</th>
+                  <th scope="col">{t("deliveries.columns.attempts")}</th>
+                  <th scope="col">{t("deliveries.columns.lastError")}</th>
+                  <th scope="col">{t("deliveries.columns.actions")}</th>
                 </tr>
               </thead>
               <tbody>
                 {deliveries.map((delivery) => {
                   const key = String(delivery.id);
-                  const status = delivery.status || "unknown";
+                  const status = delivery.status || t("deliveries.unknownStatus");
                   const eventName =
                     delivery.event_type || delivery.event || delivery.event_id || "—";
                   const hookLabel =
@@ -854,9 +903,14 @@ export default function WebhooksPage() {
                       </td>
                       <td className="mono small">{eventName}</td>
                       <td>
-                        <span className={`badge ${deliveryTone(status)}`}>{status}</span>
+                        <span className={`badge ${deliveryTone(delivery.status)}`}>{status}</span>
                         {delivery.last_status !== null && delivery.last_status !== undefined && (
-                          <span className="muted small"> HTTP {delivery.last_status}</span>
+                          <span className="muted small">
+                            {" "}
+                            {t("deliveries.httpStatus", {
+                              status: delivery.last_status,
+                            })}
+                          </span>
                         )}
                       </td>
                       <td>
@@ -877,7 +931,9 @@ export default function WebhooksPage() {
                           onClick={() => void retryDelivery(delivery)}
                           disabled={retryingId === key}
                         >
-                          {retryingId === key ? "Retrying…" : "Retry"}
+                          {retryingId === key
+                            ? t("actions.retrying")
+                            : t("actions.retry")}
                         </button>
                       </td>
                     </tr>

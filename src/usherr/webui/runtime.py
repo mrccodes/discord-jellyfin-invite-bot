@@ -20,6 +20,7 @@ from ..bot import UsherrBot
 from ..clients.webhooks import WebhookDeliveryClient, hooks_from_rows_with_errors
 from ..clock import Clock, SystemClock
 from ..config import ConfigError, Settings
+from ..i18n import translate
 from ..models import RelayFile
 from ..notifications import DiscordNotifier, Notifier
 from ..scheduler import Scheduler
@@ -45,15 +46,28 @@ def _resolve_bot_class() -> Any:
     return candidate
 
 
-def _friendly_bot_error(exc: BaseException) -> str:
-    """Translate common Discord startup failures into actionable setup guidance."""
+_BOT_ERROR_DEFAULTS: dict[str, str] = {
+    "api.system.botError.missingAccess": (
+        "Discord rejected slash-command sync (403 / 50001 Missing Access): the bot is "
+        "not in the configured guild or was invited without the `applications.commands` "
+        "scope. In Setup -> Discord, click 'Check guild access & permissions' and "
+        "re-invite with both `bot` and `applications.commands` scopes."
+    ),
+    "api.system.botError.unauthorized": (
+        "Discord rejected the bot token (401 Unauthorized): copy a fresh token from "
+        "Developer Portal -> Bot -> Reset Token and paste it in Setup -> Discord."
+    ),
+    "api.system.botError.privilegedIntents": (
+        "Server Members Intent is required but not enabled in the Discord "
+        "Developer Portal (Bot -> Privileged Gateway Intents -> Server Members Intent)."
+    ),
+}
+
+
+def _friendly_bot_error_key(exc: BaseException) -> str | None:
+    """Return the catalog key for a common Discord startup failure, if any."""
     if isinstance(exc, discord.Forbidden) and getattr(exc, "code", None) == 50001:
-        return (
-            "Discord rejected slash-command sync (403 / 50001 Missing Access): the bot is "
-            "not in the configured guild or was invited without the `applications.commands` "
-            "scope. In Setup -> Discord, click 'Check guild access & permissions' and "
-            "re-invite with both `bot` and `applications.commands` scopes."
-        )
+        return "api.system.botError.missingAccess"
     unauthorized_cls = getattr(discord, "Unauthorized", None)
     is_unauthorized = (
         (unauthorized_cls is not None and isinstance(exc, unauthorized_cls))
@@ -61,15 +75,17 @@ def _friendly_bot_error(exc: BaseException) -> str:
         or (isinstance(exc, discord.HTTPException) and getattr(exc, "status", None) == 401)
     )
     if is_unauthorized:
-        return (
-            "Discord rejected the bot token (401 Unauthorized): copy a fresh token from "
-            "Developer Portal -> Bot -> Reset Token and paste it in Setup -> Discord."
-        )
+        return "api.system.botError.unauthorized"
     if isinstance(exc, discord.PrivilegedIntentsRequired):
-        return (
-            "Server Members Intent is required but not enabled in the Discord "
-            "Developer Portal (Bot -> Privileged Gateway Intents -> Server Members Intent)."
-        )
+        return "api.system.botError.privilegedIntents"
+    return None
+
+
+def _friendly_bot_error(exc: BaseException, locale: str = "en") -> str:
+    """Translate common Discord startup failures into actionable setup guidance."""
+    key = _friendly_bot_error_key(exc)
+    if key is not None:
+        return translate(key, locale=locale, default=_BOT_ERROR_DEFAULTS[key])
     return f"{type(exc).__name__}: {exc}"
 
 
@@ -160,6 +176,7 @@ class UsherrRuntime:
         self.bot_task: asyncio.Task[None] | None = None
         self.bot_state: str = "stopped"
         self.bot_error: str | None = None
+        self.bot_error_key: str | None = None
         self._bot_ready: asyncio.Event = asyncio.Event()
         self._stop_event: asyncio.Event = asyncio.Event()
         self._stop_lock: asyncio.Lock = asyncio.Lock()
@@ -329,6 +346,7 @@ class UsherrRuntime:
         self._bot_ready.clear()
         self.bot_state = "starting"
         self.bot_error = None
+        self.bot_error_key = None
         try:
             bot_class = _resolve_bot_class()
             bot = bot_class(
@@ -343,6 +361,7 @@ class UsherrRuntime:
         except Exception as exc:
             self.bot_state = "error"
             self.bot_error = f"{type(exc).__name__}: {exc}"
+            self.bot_error_key = None
             log.exception("could not create Discord bot")
             return
         self.bot = bot
@@ -357,6 +376,7 @@ class UsherrRuntime:
                 self._bot_ready.set()
                 self.bot_state = "running"
                 self.bot_error = None
+                self.bot_error_key = None
                 log.info("Discord bot connected and running")
                 await bot.connect()
             self.bot_state = "stopped"
@@ -366,10 +386,12 @@ class UsherrRuntime:
         except discord.PrivilegedIntentsRequired as exc:
             self.bot_state = "needs_intents"
             self.bot_error = _friendly_bot_error(exc)
+            self.bot_error_key = _friendly_bot_error_key(exc)
             log.error("Discord bot failed to start: %s", self.bot_error)
         except Exception as exc:
             self.bot_state = "error"
             self.bot_error = _friendly_bot_error(exc)
+            self.bot_error_key = _friendly_bot_error_key(exc)
             log.error("Discord bot failed to start: %s", self.bot_error)
         finally:
             if self.bot_state == "running":

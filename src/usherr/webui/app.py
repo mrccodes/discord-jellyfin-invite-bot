@@ -11,8 +11,10 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .. import __version__
+from ..i18n import translate
 from .routers import docs as docs_router
 from .routers import jobs as jobs_router
+from .routers import request_locale
 from .routers import session as session_router
 from .routers import settings as settings_router
 from .routers import setup as setup_router
@@ -69,7 +71,14 @@ def create_app(runtime: Any) -> FastAPI:
             location = ".".join(str(part) for part in error.get("loc", ()))
             message = str(error.get("msg", "invalid value"))
             errors.append(f"{location}: {message}" if location else message)
-        detail = errors[0] if errors else "Validation error"
+        if errors:
+            detail = errors[0]
+        else:
+            detail = translate(
+                "api.http.validationError",
+                locale=request_locale(request),
+                default="Validation error",
+            )
         return JSONResponse(status_code=422, content={"detail": detail, "errors": errors})
 
     @app.middleware("http")
@@ -107,10 +116,17 @@ def create_app(runtime: Any) -> FastAPI:
             name="assets",
         )
 
+    def _not_found_detail(request: Request) -> str:
+        return translate(
+            "api.http.notFound",
+            locale=request_locale(request),
+            default="Not Found",
+        )
+
     @app.get("/{full_path:path}", include_in_schema=False)
-    async def spa_fallback(full_path: str) -> Any:
+    async def spa_fallback(full_path: str, request: Request) -> Any:
         if full_path == "api" or full_path.startswith("api/"):
-            raise HTTPException(status_code=404, detail="Not Found")
+            raise HTTPException(status_code=404, detail=_not_found_detail(request))
         no_store = {"Cache-Control": "no-store"}
         if index_file.is_file() and static_root.is_dir():
             if full_path:
@@ -118,7 +134,9 @@ def create_app(runtime: Any) -> FastAPI:
                 try:
                     candidate.relative_to(static_root.resolve())
                 except ValueError:
-                    raise HTTPException(status_code=404, detail="Not Found") from None
+                    raise HTTPException(
+                        status_code=404, detail=_not_found_detail(request)
+                    ) from None
                 if candidate.is_file():
                     headers = no_store if candidate.suffix.lower() == ".html" else None
                     return FileResponse(candidate, headers=headers)

@@ -1,18 +1,18 @@
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
 import { ChangePasswordCard } from "../components/ChangePasswordCard";
 
 export default function AccountPage() {
+  const { t } = useTranslation("common");
+
   return (
     <div className="page">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Account</p>
-          <h1>My account</h1>
-          <p className="muted">
-            Change your own Web UI password. Changing it keeps this session signed in and signs
-            out your other sessions.
-          </p>
+          <p className="eyebrow">{t("account.eyebrow")}</p>
+          <h1>{t("account.title")}</h1>
+          <p className="muted">{t("account.description")}</p>
         </div>
       </div>
 
@@ -20,14 +20,16 @@ export default function AccountPage() {
         <ChangePasswordCard />
 
         <section className="card info-card" aria-labelledby="account-access-heading">
-          <h2 id="account-access-heading">Access and sessions</h2>
+          <h2 id="account-access-heading">{t("account.sessionsTitle")}</h2>
           <p className="muted">
-            Sessions use a 30-day sliding cookie with no idle timeout. Use{" "}
-            <strong>Sign out</strong> in the sidebar to revoke this session immediately.
+            {t("account.sessionsBodyBefore")} <strong>{t("actions.signOut")}</strong>{" "}
+            {t("account.sessionsBodyAfter")}
           </p>
           <p className="help-text">
-            Administrators manage other accounts on <Link to="/users">Users</Link>. See{" "}
-            <Link to="/docs/authentication">Authentication &amp; users</Link> for details.
+            {t("account.docsBodyPrefix")} <Link to="/users">{t("nav.users")}</Link>
+            {t("account.docsBodyBetween")}{" "}
+            <Link to="/docs/authentication">{t("account.authenticationDocs")}</Link>{" "}
+            {t("account.docsBodyAfter")}
           </p>
         </section>
       </div>

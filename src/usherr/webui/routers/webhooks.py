@@ -22,6 +22,7 @@ from ...clients.webhooks import (
     seal_header_value,
     unseal_header_value,
 )
+from ...i18n import translate
 from ...secrets import SecretStore
 from ..auth import (
     PERMISSION_WEBHOOKS_READ,
@@ -30,7 +31,7 @@ from ..auth import (
     require_permission,
 )
 from ..schemas import WebhookPayload
-from . import get_runtime, validation_error_response
+from . import get_runtime, request_locale, validation_error_response
 
 log = logging.getLogger("usherr.webui.webhooks")
 
@@ -213,44 +214,92 @@ def normalize_webhook(row: Mapping[str, Any], secrets: SecretStore | None = None
     }
 
 
-def _validate_url(url: str) -> str | None:
+def _validate_url(url: str, locale: str = "en") -> str | None:
+    locale = locale or "en"
     if not url:
-        return "url is required"
+        return translate(
+            "api.webhooks.validation.urlRequired",
+            locale=locale,
+            default="url is required",
+        )
     if _has_malformed_env_ref(url):
-        return "url contains malformed ${ENV_VAR} reference"
+        return translate(
+            "api.webhooks.validation.urlMalformedEnvRef",
+            locale=locale,
+            default="url contains malformed ${ENV_VAR} reference",
+            reference="${ENV_VAR}",
+        )
     if _is_env_ref(url):
         return None
     probe = _ENV_REF_RE.sub("placeholder", url)
     parsed = urlparse(probe)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        return "url must be an http(s) URL"
+        return translate(
+            "api.webhooks.validation.urlInvalid",
+            locale=locale,
+            default="url must be an http(s) URL",
+        )
     return None
 
 
-def _validate_payload(payload: WebhookPayload) -> tuple[list[str], dict[str, Any]]:
+def _validate_payload(
+    payload: WebhookPayload, locale: str = "en"
+) -> tuple[list[str], dict[str, Any]]:
+    locale = locale or "en"
     errors: list[str] = []
     name = payload.name.strip()
     if not name:
-        errors.append("name is required")
+        errors.append(
+            translate(
+                "api.webhooks.validation.nameRequired",
+                locale=locale,
+                default="name is required",
+            )
+        )
     elif not _HOOK_NAME_RE.match(name):
-        errors.append("name may only contain letters, digits, '.', '_' and '-'")
+        errors.append(
+            translate(
+                "api.webhooks.validation.nameInvalid",
+                locale=locale,
+                default="name may only contain letters, digits, '.', '_' and '-'",
+            )
+        )
 
     url = payload.url.strip()
-    url_error = _validate_url(url)
+    url_error = _validate_url(url, locale)
     if url_error:
         errors.append(url_error)
 
     method = payload.method.strip().upper()
     if method not in _ALLOWED_METHODS:
-        errors.append("method must be one of GET, POST, PUT, PATCH")
+        errors.append(
+            translate(
+                "api.webhooks.validation.methodInvalid",
+                locale=locale,
+                default="method must be one of GET, POST, PUT, PATCH",
+            )
+        )
 
     events: list[str] = []
     if not payload.events:
-        errors.append("events must not be empty")
+        errors.append(
+            translate(
+                "api.webhooks.validation.eventsRequired",
+                locale=locale,
+                default="events must not be empty",
+            )
+        )
     for raw_event in payload.events:
         event_name = str(raw_event).strip()
         if event_name != "*" and event_name not in EVENT_TYPES:
-            errors.append(f"invalid event '{event_name}'")
+            errors.append(
+                translate(
+                    "api.webhooks.validation.invalidEvent",
+                    locale=locale,
+                    default="invalid event '{{event}}'",
+                    event=event_name,
+                )
+            )
             continue
         if event_name not in events:
             events.append(event_name)
@@ -260,33 +309,84 @@ def _validate_payload(payload: WebhookPayload) -> tuple[list[str], dict[str, Any
         header_name = str(raw_name).strip()
         header_value = str(raw_value)
         if not header_name:
-            errors.append("header names must not be empty")
+            errors.append(
+                translate(
+                    "api.webhooks.validation.headerNameRequired",
+                    locale=locale,
+                    default="header names must not be empty",
+                )
+            )
             continue
         if any(ord(ch) < 32 for ch in header_name + header_value):
-            errors.append(f"header '{header_name}' contains control characters")
+            errors.append(
+                translate(
+                    "api.webhooks.validation.headerControlChars",
+                    locale=locale,
+                    default="header '{{name}}' contains control characters",
+                    name=header_name,
+                )
+            )
             continue
         if _has_malformed_env_ref(header_value):
-            errors.append(f"header '{header_name}' contains a malformed ${{ENV_VAR}} reference")
+            errors.append(
+                translate(
+                    "api.webhooks.validation.headerMalformedEnvRef",
+                    locale=locale,
+                    default="header '{{name}}' contains a malformed ${ENV_VAR} reference",
+                    name=header_name,
+                    reference="${ENV_VAR}",
+                )
+            )
             continue
         headers[header_name] = header_value
 
     gate_failure = payload.gate_failure.strip().lower()
     if gate_failure not in _ALLOWED_GATE_FAILURES:
-        errors.append("gate_failure must be 'block' or 'continue'")
+        errors.append(
+            translate(
+                "api.webhooks.validation.gateFailureInvalid",
+                locale=locale,
+                default="gate_failure must be 'block' or 'continue'",
+            )
+        )
 
     if payload.timeout_seconds < 0:
-        errors.append("timeout_seconds must be a non-negative integer")
+        errors.append(
+            translate(
+                "api.webhooks.validation.timeoutInvalid",
+                locale=locale,
+                default="timeout_seconds must be a non-negative integer",
+            )
+        )
     if payload.retries < 0:
-        errors.append("retries must be a non-negative integer")
+        errors.append(
+            translate(
+                "api.webhooks.validation.retriesInvalid",
+                locale=locale,
+                default="retries must be a non-negative integer",
+            )
+        )
 
     normalized_payload: Any = payload.payload
     if isinstance(normalized_payload, str):
         if not normalized_payload.strip():
             normalized_payload = None
         elif _has_malformed_template(normalized_payload):
-            errors.append("payload contains malformed template syntax")
+            errors.append(
+                translate(
+                    "api.webhooks.validation.payloadMalformedTemplate",
+                    locale=locale,
+                    default="payload contains malformed template syntax",
+                )
+            )
     elif _has_malformed_template(normalized_payload):
-        errors.append("payload contains malformed template syntax")
+        errors.append(
+            translate(
+                "api.webhooks.validation.payloadMalformedTemplate",
+                locale=locale,
+                default="payload contains malformed template syntax",
+            )
+        )
 
     prepared = {
         "name": name,
@@ -366,15 +466,22 @@ async def create_webhook(
     _sid: str = Depends(require_csrf),
 ) -> Any:
     runtime = get_runtime(request)
+    locale = request_locale(request)
     repo = runtime.repo
     secrets = getattr(runtime, "secrets", None)
-    errors, prepared = _validate_payload(payload)
+    errors, prepared = _validate_payload(payload, locale)
+    name_exists = translate(
+        "api.webhooks.nameExists",
+        locale=locale,
+        default="webhook name '{{name}}' already exists",
+        name=prepared["name"],
+    )
     if not errors:
         existing_name = await repo.get_webhook_by_name(prepared["name"])
         if existing_name is not None:
-            errors.append(f"webhook name '{prepared['name']}' already exists")
+            errors.append(name_exists)
     if errors:
-        return validation_error_response(errors)
+        return validation_error_response(errors, locale)
 
     stored_headers = _stored_headers(prepared.pop("headers"), None, secrets)
     stored_secret = _stored_secret(payload.secret, None, secrets)
@@ -387,7 +494,7 @@ async def create_webhook(
     except sqlite3.IntegrityError:
         return JSONResponse(
             status_code=409,
-            content={"detail": f"webhook name '{prepared['name']}' already exists"},
+            content={"detail": name_exists},
         )
     reload_webhooks = getattr(runtime, "reload_webhooks", None)
     if callable(reload_webhooks):
@@ -404,19 +511,31 @@ async def update_webhook(
     _sid: str = Depends(require_csrf),
 ) -> Any:
     runtime = get_runtime(request)
+    locale = request_locale(request)
     repo = runtime.repo
     secrets = getattr(runtime, "secrets", None)
+    webhook_not_found = translate(
+        "api.webhooks.notFound",
+        locale=locale,
+        default="webhook not found",
+    )
     existing = await repo.get_webhook(webhook_id)
     if existing is None:
-        raise HTTPException(status_code=404, detail="webhook not found")
+        raise HTTPException(status_code=404, detail=webhook_not_found)
 
-    errors, prepared = _validate_payload(payload)
+    errors, prepared = _validate_payload(payload, locale)
+    name_exists = translate(
+        "api.webhooks.nameExists",
+        locale=locale,
+        default="webhook name '{{name}}' already exists",
+        name=prepared["name"],
+    )
     if not errors:
         duplicate = await repo.get_webhook_by_name(prepared["name"])
         if duplicate is not None and int(duplicate["id"]) != webhook_id:
-            errors.append(f"webhook name '{prepared['name']}' already exists")
+            errors.append(name_exists)
     if errors:
-        return validation_error_response(errors)
+        return validation_error_response(errors, locale)
 
     stored_headers = _stored_headers(prepared.pop("headers"), existing, secrets)
     stored_secret = _stored_secret(payload.secret, existing, secrets)
@@ -430,10 +549,10 @@ async def update_webhook(
     except sqlite3.IntegrityError:
         return JSONResponse(
             status_code=409,
-            content={"detail": f"webhook name '{prepared['name']}' already exists"},
+            content={"detail": name_exists},
         )
     if row is None:
-        raise HTTPException(status_code=404, detail="webhook not found")
+        raise HTTPException(status_code=404, detail=webhook_not_found)
     reload_webhooks = getattr(runtime, "reload_webhooks", None)
     if callable(reload_webhooks):
         await reload_webhooks()
@@ -448,9 +567,17 @@ async def delete_webhook(
     _sid: str = Depends(require_csrf),
 ) -> dict[str, Any]:
     runtime = get_runtime(request)
+    locale = request_locale(request)
     deleted = await runtime.repo.delete_webhook(webhook_id)
     if not deleted:
-        raise HTTPException(status_code=404, detail="webhook not found")
+        raise HTTPException(
+            status_code=404,
+            detail=translate(
+                "api.webhooks.notFound",
+                locale=locale,
+                default="webhook not found",
+            ),
+        )
     reload_webhooks = getattr(runtime, "reload_webhooks", None)
     if callable(reload_webhooks):
         await reload_webhooks()
@@ -493,6 +620,7 @@ async def retry_delivery(
     _sid: str = Depends(require_csrf),
 ) -> dict[str, Any]:
     runtime = get_runtime(request)
+    locale = request_locale(request)
     repo = runtime.repo
     now_iso = datetime.now(UTC).isoformat(timespec="seconds")
     async with repo.transaction() as conn:
@@ -500,7 +628,14 @@ async def retry_delivery(
         existing = await cursor.fetchone()
         await cursor.close()
         if existing is None:
-            raise HTTPException(status_code=404, detail="delivery not found")
+            raise HTTPException(
+                status_code=404,
+                detail=translate(
+                    "api.webhooks.deliveryNotFound",
+                    locale=locale,
+                    default="delivery not found",
+                ),
+            )
         await conn.execute(
             "UPDATE webhook_outbox SET status = 'pending', next_attempt_at = ?, "
             "attempts = 0, last_status = NULL, last_error = NULL, delivered_at = NULL "
@@ -544,8 +679,16 @@ async def test_webhook(
     _sid: str = Depends(require_csrf),
 ) -> dict[str, Any]:
     runtime = get_runtime(request)
+    locale = request_locale(request)
     row = await runtime.repo.get_webhook(webhook_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="webhook not found")
-    job_id = await runtime.jobs.submit("test_webhook", str(row["name"]))
+        raise HTTPException(
+            status_code=404,
+            detail=translate(
+                "api.webhooks.notFound",
+                locale=locale,
+                default="webhook not found",
+            ),
+        )
+    job_id = await runtime.jobs.submit("test_webhook", str(row["name"]), locale=locale)
     return {"job_id": job_id, "id": job_id, "webhook_id": webhook_id}

@@ -1,0 +1,56 @@
+{
+  "actions": {
+    "copyJson": "Copy JSON",
+    "downloadJson": "Download JSON",
+    "exportConfig": "Export config JSON",
+    "exporting": "Exporting…",
+    "refreshLogs": "Refresh logs",
+    "refreshing": "Refreshing…",
+    "restartBot": "Restart Discord bot",
+    "restartingBot": "Restarting bot…",
+    "retry": "Retry"
+  },
+  "botMaintenance": {
+    "description": "Restart the Discord bot in-process after changing gateway, channel or role settings. The Web UI stays available while the bot reconnects.",
+    "helpAfterCode": ") run automatically on startup; results are shown in the dashboard and setup wizard.",
+    "helpBeforeCode": "Configuration checks (equivalent to",
+    "title": "Bot maintenance"
+  },
+  "envImport": {
+    "empty": "No legacy environment variables were imported. Everything is managed in the Web UI.",
+    "legacyCompatAfterStatus": ". Role swap is the recommended channel-access model.",
+    "legacyCompatBeforeStatus": "Legacy channel-hiding compatibility:",
+    "legacyCompatEnabled": "Enabled",
+    "legacyCompatNotNeeded": "Not needed",
+    "seededAfterCode": "once you have confirmed the values in the UI.",
+    "seededBeforeCode": "These legacy environment variables were seeded into the database on first start. They are safe to remove from",
+    "title": "Environment import status"
+  },
+  "export": {
+    "description": "Download the effective settings as JSON. Secrets stay redacted unless you explicitly opt in — treat exports that include secrets as sensitive files.",
+    "includeSecrets": "Include secret values (not recommended)",
+    "title": "Configuration export"
+  },
+  "header": {
+    "description": "Inspect imported environment settings, legacy migration options, configuration export, server logs and bot lifecycle.",
+    "eyebrow": "Advanced",
+    "title": "Environment, export, logs & maintenance"
+  },
+  "legacy": {
+    "description": "Options kept for installations upgraded from the original single-file bot. New installs can ignore this section.",
+    "empty": "No legacy settings are present.",
+    "loading": "Loading legacy settings…",
+    "title": "Legacy settings"
+  },
+  "logs": {
+    "empty": "No log lines returned.",
+    "title": "Server logs",
+    "updated": "Updated {{date}}"
+  },
+  "toast": {
+    "botRestartRequested": "Bot restart requested.",
+    "clipboardUnavailable": "Clipboard is not available in this browser.",
+    "exportCopied": "Export copied to clipboard.",
+    "exported": "Configuration exported."
+  }
+}

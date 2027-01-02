@@ -15,6 +15,7 @@ from ..clients.wizarr import WizarrClient
 from ..clock import Clock
 from ..config import Settings
 from ..duration import format_duration
+from ..i18n import translate
 from ..models import (
     DmFailed,
     OperationResult,
@@ -23,7 +24,7 @@ from ..models import (
 )
 from ..notifications import Notifier
 from ..state import Repository
-from . import discord_payload
+from . import discord_payload, user_locale
 from .onboarding import OnboardingService
 from .webhooks import WebhookService
 
@@ -146,15 +147,22 @@ class AccessService:
         reason: str = "",
         confirm: bool = False,
         actor: str = "",
+        locale: str | None = None,
     ) -> OperationResult:
+        reply_locale = locale or self.settings.discord_locale
+        fallback_locale = self.settings.discord_locale
         if not confirm:
             return OperationResult(
                 ok=True,
-                summary="Kick preview (not executed)",
-                user_facing=(
-                    "Preview: would blocklist, delete pending invite, remove "
-                    "Jellyfin/Seerr/Questorr accounts, and kick from Discord. "
-                    "Re-run with confirm: true to execute."
+                summary=translate(
+                    "bot.access.kick.preview_summary",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.access.kick.preview",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
                 ),
             )
 
@@ -178,9 +186,11 @@ class AccessService:
         except Exception as exc:
             log.exception("kick: blocklist step failed for %s", uid)
             steps.append(_step("blocklist", False, f"{type(exc).__name__}: {exc}"))
-            summary = (
-                f"Kick aborted for {target.username}: could not record blocklist entry; "
-                "no changes were made"
+            summary = translate(
+                "bot.access.kick.aborted",
+                locale=reply_locale,
+                fallback_locale=fallback_locale,
+                username=target.username,
             )
             result = OperationResult(
                 ok=False,
@@ -188,7 +198,21 @@ class AccessService:
                 steps=tuple(steps),
                 user_facing=summary,
             )
-            await self._notify_admin(f"🧹 {result.format_report()}")
+            admin_summary = translate(
+                "bot.access.kick.aborted",
+                locale=fallback_locale,
+                fallback_locale=fallback_locale,
+                username=target.username,
+            )
+            admin_result = OperationResult(ok=False, summary=admin_summary, steps=tuple(steps))
+            await self._notify_admin(
+                translate(
+                    "bot.access.admin.kick_report",
+                    locale=fallback_locale,
+                    fallback_locale=fallback_locale,
+                    report=admin_result.format_report(locale=fallback_locale),
+                )
+            )
             return result
         steps.append(_step("blocklist", True))
         try:
@@ -213,10 +237,29 @@ class AccessService:
                         if exc.status != 404:
                             raise
                 await self.repo.update_invitation_by_id(inv["id"], status="deleted")
-                steps.append(_step("wizarr_invitation", True, "deleted pending invitation"))
+                steps.append(
+                    _step(
+                        "wizarr_invitation",
+                        True,
+                        translate(
+                            "bot.access.step.invitation_deleted",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
+                        ),
+                    )
+                )
             else:
                 steps.append(
-                    _step("wizarr_invitation", True, "no pending invitation", skipped=True)
+                    _step(
+                        "wizarr_invitation",
+                        True,
+                        translate(
+                            "bot.access.step.invitation_none",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
+                        ),
+                        skipped=True,
+                    )
                 )
         except ApiError as exc:
             steps.append(_step("wizarr_invitation", False, str(exc)))
@@ -232,14 +275,46 @@ class AccessService:
                 if jf and jf.get("Id") is not None:
                     jf_id = str(jf["Id"])
             if not jf_id:
-                steps.append(_step("jellyfin", True, "no Jellyfin account found", skipped=True))
+                steps.append(
+                    _step(
+                        "jellyfin",
+                        True,
+                        translate(
+                            "bot.access.step.jellyfin_none",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
+                        ),
+                        skipped=True,
+                    )
+                )
             else:
                 try:
                     await self.jellyfin.delete_user(jf_id)
-                    steps.append(_step("jellyfin", True, f"deleted user {jf_id}"))
+                    steps.append(
+                        _step(
+                            "jellyfin",
+                            True,
+                            translate(
+                                "bot.access.step.user_deleted",
+                                locale=reply_locale,
+                                fallback_locale=fallback_locale,
+                                id=jf_id,
+                            ),
+                        )
+                    )
                 except ApiError as exc:
                     if exc.status == 404:
-                        steps.append(_step("jellyfin", True, "already gone"))
+                        steps.append(
+                            _step(
+                                "jellyfin",
+                                True,
+                                translate(
+                                    "bot.access.step.already_gone",
+                                    locale=reply_locale,
+                                    fallback_locale=fallback_locale,
+                                ),
+                            )
+                        )
                     else:
                         steps.append(_step("jellyfin", False, str(exc)))
         except Exception as exc:
@@ -247,7 +322,18 @@ class AccessService:
 
         # 4. Seerr user deletion (optional).
         if not self.settings.kick_delete_seerr:
-            steps.append(_step("seerr", True, "KICK_DELETE_SEERR disabled", skipped=True))
+            steps.append(
+                _step(
+                    "seerr",
+                    True,
+                    translate(
+                        "bot.access.step.seerr_disabled",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    skipped=True,
+                )
+            )
         else:
             try:
                 seerr_id: str | None = None
@@ -271,14 +357,46 @@ class AccessService:
                             seerr_id = str(found["id"])
                             break
                 if not seerr_id:
-                    steps.append(_step("seerr", True, "no Seerr user found", skipped=True))
+                    steps.append(
+                        _step(
+                            "seerr",
+                            True,
+                            translate(
+                                "bot.access.step.seerr_none",
+                                locale=reply_locale,
+                                fallback_locale=fallback_locale,
+                            ),
+                            skipped=True,
+                        )
+                    )
                 else:
                     try:
                         await self.seerr.delete_user(seerr_id)
-                        steps.append(_step("seerr", True, f"deleted user {seerr_id}"))
+                        steps.append(
+                            _step(
+                                "seerr",
+                                True,
+                                translate(
+                                    "bot.access.step.user_deleted",
+                                    locale=reply_locale,
+                                    fallback_locale=fallback_locale,
+                                    id=seerr_id,
+                                ),
+                            )
+                        )
                     except ApiError as exc:
                         if exc.status == 404:
-                            steps.append(_step("seerr", True, "already gone"))
+                            steps.append(
+                                _step(
+                                    "seerr",
+                                    True,
+                                    translate(
+                                        "bot.access.step.already_gone",
+                                        locale=reply_locale,
+                                        fallback_locale=fallback_locale,
+                                    ),
+                                )
+                            )
                         else:
                             steps.append(_step("seerr", False, str(exc)))
             except Exception as exc:
@@ -288,10 +406,30 @@ class AccessService:
         try:
             try:
                 await self.questorr.delete_mapping(uid)
-                steps.append(_step("questorr", True, "deleted mapping"))
+                steps.append(
+                    _step(
+                        "questorr",
+                        True,
+                        translate(
+                            "bot.access.step.mapping_deleted",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
+                        ),
+                    )
+                )
             except ApiError as exc:
                 if exc.status == 404:
-                    steps.append(_step("questorr", True, "already gone"))
+                    steps.append(
+                        _step(
+                            "questorr",
+                            True,
+                            translate(
+                                "bot.access.step.already_gone",
+                                locale=reply_locale,
+                                fallback_locale=fallback_locale,
+                            ),
+                        )
+                    )
                 else:
                     steps.append(_step("questorr", False, str(exc)))
         except Exception as exc:
@@ -303,20 +441,76 @@ class AccessService:
             (user or {}).get("jellyfin_username"),
         )
         if wizarr_user_id is None:
-            steps.append(_step("wizarr_user", True, "not resolvable", skipped=True))
+            steps.append(
+                _step(
+                    "wizarr_user",
+                    True,
+                    translate(
+                        "bot.access.step.not_resolvable",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    skipped=True,
+                )
+            )
         else:
             try:
                 await self.wizarr.delete_user(wizarr_user_id)
-                steps.append(_step("wizarr_user", True, f"deleted user {wizarr_user_id}"))
+                steps.append(
+                    _step(
+                        "wizarr_user",
+                        True,
+                        translate(
+                            "bot.access.step.user_deleted",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
+                            id=wizarr_user_id,
+                        ),
+                    )
+                )
             except ApiError as exc:
                 if exc.status == 404:
-                    steps.append(_step("wizarr_user", True, "already gone"))
+                    steps.append(
+                        _step(
+                            "wizarr_user",
+                            True,
+                            translate(
+                                "bot.access.step.already_gone",
+                                locale=reply_locale,
+                                fallback_locale=fallback_locale,
+                            ),
+                        )
+                    )
                 else:
                     log.warning("kick: Wizarr user cleanup failed for %s: %s", uid, exc)
-                    steps.append(_step("wizarr_user", True, f"skipped: {exc}", skipped=True))
+                    steps.append(
+                        _step(
+                            "wizarr_user",
+                            True,
+                            translate(
+                                "bot.access.step.skipped_error",
+                                locale=reply_locale,
+                                fallback_locale=fallback_locale,
+                                error=exc,
+                            ),
+                            skipped=True,
+                        )
+                    )
             except Exception as exc:
                 log.warning("kick: Wizarr user cleanup failed for %s: %s", uid, exc)
-                steps.append(_step("wizarr_user", True, f"skipped: {exc}", skipped=True))
+                steps.append(
+                    _step(
+                        "wizarr_user",
+                        True,
+                        translate(
+                            "bot.access.step.skipped_error",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
+                            error=exc,
+                        ),
+                        skipped=True,
+                    )
+                )
 
         # 7. Discord kick.
         try:
@@ -328,7 +522,11 @@ class AccessService:
                     _step(
                         "discord",
                         False,
-                        "kick failed (missing permission or role hierarchy)",
+                        translate(
+                            "bot.access.step.discord_kick_failed",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
+                        ),
                     )
                 )
         except Exception as exc:
@@ -374,14 +572,47 @@ class AccessService:
             log.exception("kick: could not emit user.kicked for %s", uid)
 
         all_ok = all(step.ok for step in steps)
-        summary = f"Kick {'completed' if all_ok else 'completed with issues'} for {target.username}"
+        if all_ok:
+            summary = translate(
+                "bot.access.kick.completed",
+                locale=reply_locale,
+                fallback_locale=fallback_locale,
+                username=target.username,
+            )
+            admin_summary = translate(
+                "bot.access.kick.completed",
+                locale=fallback_locale,
+                fallback_locale=fallback_locale,
+                username=target.username,
+            )
+        else:
+            summary = translate(
+                "bot.access.kick.completed_with_issues",
+                locale=reply_locale,
+                fallback_locale=fallback_locale,
+                username=target.username,
+            )
+            admin_summary = translate(
+                "bot.access.kick.completed_with_issues",
+                locale=fallback_locale,
+                fallback_locale=fallback_locale,
+                username=target.username,
+            )
         result = OperationResult(
             ok=all_ok,
             summary=summary,
             steps=tuple(steps),
             user_facing=summary,
         )
-        await self._notify_admin(f"🧹 {result.format_report()}")
+        admin_result = OperationResult(ok=all_ok, summary=admin_summary, steps=tuple(steps))
+        await self._notify_admin(
+            translate(
+                "bot.access.admin.kick_report",
+                locale=fallback_locale,
+                fallback_locale=fallback_locale,
+                report=admin_result.format_report(locale=fallback_locale),
+            )
+        )
         return result
 
     # ---- /suspend & /unsuspend ----
@@ -393,7 +624,11 @@ class AccessService:
         *,
         reason: str = "",
         actor: str = "",
+        locale: str | None = None,
     ) -> OperationResult:
+        reply_locale = locale or self.settings.discord_locale
+        admin_locale = self.settings.discord_locale
+        fallback_locale = self.settings.discord_locale
         uid = str(target.discord_id)
         user = await self.repo.get_user(uid)
         try:
@@ -401,14 +636,31 @@ class AccessService:
         except ApiError as exc:
             return OperationResult(
                 ok=False,
-                summary="Could not resolve Jellyfin account",
-                user_facing=f"Could not query Jellyfin: {exc}",
+                summary=translate(
+                    "bot.common.could_not_resolve_jellyfin",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.common.jellyfin_query_failed",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                    error=exc,
+                ),
             )
         if not jf_id:
             return OperationResult(
                 ok=False,
-                summary="No Jellyfin account",
-                user_facing="No Jellyfin account found for this user.",
+                summary=translate(
+                    "bot.common.no_jellyfin_summary",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.access.suspend.no_jellyfin",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
             )
 
         ends_at = (self.clock.now() + duration).isoformat(timespec="seconds")
@@ -425,7 +677,11 @@ class AccessService:
                 update_fields["created_by"] = actor
             await self.repo.upsert_active_suspension(**update_fields)
             await self.reconcile_access(uid)
-            detail = "suspension updated"
+            detail = translate(
+                "bot.access.step.suspension_updated",
+                locale=reply_locale,
+                fallback_locale=fallback_locale,
+            )
         else:
             try:
                 policy = await self.jellyfin.get_policy(jf_id)
@@ -433,29 +689,57 @@ class AccessService:
                 if exc.status == 404:
                     return OperationResult(
                         ok=False,
-                        summary="No Jellyfin account",
-                        user_facing="No Jellyfin account found for this user.",
+                        summary=translate(
+                            "bot.common.no_jellyfin_summary",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
+                        ),
+                        user_facing=translate(
+                            "bot.access.suspend.no_jellyfin",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
+                        ),
                     )
                 if exc.status == 403:
                     return OperationResult(
                         ok=False,
-                        summary="Jellyfin refused policy access",
-                        user_facing=(
-                            "Jellyfin refused access to this account's policy (403 Forbidden)."
+                        summary=translate(
+                            "bot.access.suspend.policy_access_denied_summary",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
+                        ),
+                        user_facing=translate(
+                            "bot.access.suspend.policy_access_denied",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
                         ),
                     )
                 return OperationResult(
                     ok=False,
-                    summary="Could not read Jellyfin policy",
-                    user_facing=f"Could not read Jellyfin policy: {exc}",
+                    summary=translate(
+                        "bot.access.suspend.policy_read_failed_summary",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    user_facing=translate(
+                        "bot.access.suspend.policy_read_failed",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                        error=exc,
+                    ),
                 )
             if policy.get("IsDisabled"):
                 return OperationResult(
                     ok=False,
-                    summary="Account already disabled",
-                    user_facing=(
-                        "Jellyfin account is already disabled outside usherr; "
-                        "refusing to claim ownership."
+                    summary=translate(
+                        "bot.access.suspend.already_disabled_summary",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    user_facing=translate(
+                        "bot.access.suspend.already_disabled",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
                     ),
                 )
             updated = dict(policy)
@@ -466,16 +750,30 @@ class AccessService:
                 if exc.status == 403:
                     return OperationResult(
                         ok=False,
-                        summary="Jellyfin refused policy update",
-                        user_facing=(
-                            "Jellyfin refused to disable this account (403 Forbidden) — "
-                            "server admins/owners cannot be disabled by usherr."
+                        summary=translate(
+                            "bot.access.suspend.policy_update_denied_summary",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
+                        ),
+                        user_facing=translate(
+                            "bot.access.suspend.policy_update_denied",
+                            locale=reply_locale,
+                            fallback_locale=fallback_locale,
                         ),
                     )
                 return OperationResult(
                     ok=False,
-                    summary="Jellyfin policy update failed",
-                    user_facing=f"Could not disable Jellyfin access: {exc}",
+                    summary=translate(
+                        "bot.access.suspend.policy_update_failed_summary",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    user_facing=translate(
+                        "bot.access.suspend.policy_update_failed",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                        error=exc,
+                    ),
                 )
             await self.repo.upsert_active_suspension(
                 discord_user_id=uid,
@@ -486,15 +784,48 @@ class AccessService:
                 created_by=actor,
                 original_disabled=False,
             )
-            detail = "account disabled in Jellyfin"
+            detail = translate(
+                "bot.access.step.account_disabled",
+                locale=reply_locale,
+                fallback_locale=fallback_locale,
+            )
 
-        dm_text = f"Your media server access has been suspended until {ends_at}."
+        target_locale = await user_locale(self.repo, self.settings, uid)
         if reason:
-            dm_text += f" Reason: {reason}"
+            dm_text = translate(
+                "bot.access.dm.suspended_reason",
+                locale=target_locale,
+                fallback_locale=fallback_locale,
+                until=ends_at,
+                reason=reason,
+            )
+        else:
+            dm_text = translate(
+                "bot.access.dm.suspended",
+                locale=target_locale,
+                fallback_locale=fallback_locale,
+                until=ends_at,
+            )
         await self._send_dm(uid, dm_text)
-        admin_text = f"⏸️ Suspended <@{uid}> (`{target.username}`) until {ends_at}"
         if reason:
-            admin_text += f": {reason}"
+            admin_text = translate(
+                "bot.access.admin.suspended_reason",
+                locale=admin_locale,
+                fallback_locale=fallback_locale,
+                uid=uid,
+                username=target.username,
+                until=ends_at,
+                reason=reason,
+            )
+        else:
+            admin_text = translate(
+                "bot.access.admin.suspended",
+                locale=admin_locale,
+                fallback_locale=fallback_locale,
+                uid=uid,
+                username=target.username,
+                until=ends_at,
+            )
         await self._notify_admin(admin_text)
         await self.webhooks.emit(
             "user.suspended",
@@ -505,7 +836,13 @@ class AccessService:
                 "reason": reason,
             },
         )
-        summary = f"Suspended {target.username} until {ends_at}"
+        summary = translate(
+            "bot.access.suspend.summary",
+            locale=reply_locale,
+            fallback_locale=fallback_locale,
+            username=target.username,
+            until=ends_at,
+        )
         return OperationResult(
             ok=True,
             summary=summary,
@@ -519,14 +856,26 @@ class AccessService:
         *,
         actor: str = "",
         status: str = "cancelled",
+        locale: str | None = None,
     ) -> OperationResult:
+        reply_locale = locale or self.settings.discord_locale
+        admin_locale = self.settings.discord_locale
+        fallback_locale = self.settings.discord_locale
         uid = str(target.discord_id)
         susp = await self.repo.get_active_suspension(uid)
         if susp is None:
             return OperationResult(
                 ok=False,
-                summary="No active suspension",
-                user_facing="No active suspension.",
+                summary=translate(
+                    "bot.access.unsuspend.none_summary",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.access.unsuspend.none",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
             )
         ended_at = self.clock.iso()
         ended = await self.repo.end_suspension_if_active(
@@ -535,12 +884,36 @@ class AccessService:
         if not ended:
             return OperationResult(
                 ok=False,
-                summary="Suspension was already ended",
-                user_facing="Suspension was already ended.",
+                summary=translate(
+                    "bot.access.unsuspend.already_ended_summary",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.access.unsuspend.already_ended",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
             )
         await self.reconcile_access(uid)
-        await self._send_dm(uid, "Your media server access has been restored.")
-        await self._notify_admin(f"▶️ Unsuspended <@{uid}> (`{target.username}`)")
+        target_locale = await user_locale(self.repo, self.settings, uid)
+        await self._send_dm(
+            uid,
+            translate(
+                "bot.access.dm.restored",
+                locale=target_locale,
+                fallback_locale=fallback_locale,
+            ),
+        )
+        await self._notify_admin(
+            translate(
+                "bot.access.admin.unsuspended",
+                locale=admin_locale,
+                fallback_locale=fallback_locale,
+                uid=uid,
+                username=target.username,
+            )
+        )
         await self.webhooks.emit(
             "user.unsuspended",
             {
@@ -550,7 +923,12 @@ class AccessService:
                 "reason": susp.get("reason") or "",
             },
         )
-        summary = f"Unsuspended {target.username}"
+        summary = translate(
+            "bot.access.unsuspend.summary",
+            locale=reply_locale,
+            fallback_locale=fallback_locale,
+            username=target.username,
+        )
         return OperationResult(ok=True, summary=summary, user_facing=summary)
 
     # ---- /guestpass ----
@@ -562,23 +940,41 @@ class AccessService:
         *,
         reason: str = "",
         actor: str = "",
+        locale: str | None = None,
     ) -> OperationResult:
+        reply_locale = locale or self.settings.discord_locale
+        admin_locale = self.settings.discord_locale
+        fallback_locale = self.settings.discord_locale
         uid = str(target.discord_id)
         if await self.repo.is_blocklisted(uid):
             return OperationResult(
                 ok=False,
-                summary="user is blocklisted",
-                user_facing="User is blocklisted; run /unblock first.",
+                summary=translate(
+                    "bot.common.summary.user_blocklisted",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.common.blocklisted",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
             )
         user = await self.repo.get_user(uid)
         user_status = str((user or {}).get("status") or "")
         if user_status in ("kicked", "guestpass_expired"):
             return OperationResult(
                 ok=False,
-                summary="User must be re-invited first",
-                user_facing=(
-                    f"{target.username} was kicked or their guest pass expired; "
-                    "re-invite them first."
+                summary=translate(
+                    "bot.access.guestpass.reinvite_summary",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.access.guestpass.reinvite",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                    username=target.username,
                 ),
             )
         try:
@@ -586,14 +982,31 @@ class AccessService:
         except ApiError as exc:
             return OperationResult(
                 ok=False,
-                summary="Could not resolve Jellyfin account",
-                user_facing=f"Could not query Jellyfin: {exc}",
+                summary=translate(
+                    "bot.common.could_not_resolve_jellyfin",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.common.jellyfin_query_failed",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                    error=exc,
+                ),
             )
         if jf_id is None and user is not None and user.get("status") == "mapped":
             return OperationResult(
                 ok=False,
-                summary="No Jellyfin account",
-                user_facing="No Jellyfin account found for this user; re-invite them first.",
+                summary=translate(
+                    "bot.common.no_jellyfin_summary",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.access.guestpass.no_jellyfin",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
             )
         seconds = int(duration.total_seconds())
         expires_at = (self.clock.now() + duration).isoformat(timespec="seconds")
@@ -607,18 +1020,32 @@ class AccessService:
                     source="guestpass",
                     guestpass_duration=duration,
                     replace_invitation=inv,
+                    locale=reply_locale,
                 )
             except DmFailed:
                 raise
             except ApiError as exc:
                 log.error("guestpass: invite creation failed for %s: %s", uid, exc)
-                await self._notify_admin(f"⚠️ `/guestpass` for <@{uid}> failed at Wizarr: {exc}")
+                await self._notify_admin(
+                    translate(
+                        "bot.access.admin.guestpass_failed",
+                        locale=admin_locale,
+                        fallback_locale=fallback_locale,
+                        uid=uid,
+                        error=exc,
+                    )
+                )
                 return OperationResult(
                     ok=False,
-                    summary="Guestpass invite failed",
-                    user_facing=(
-                        "Couldn't create a guest pass invite right now — "
-                        "an admin has been notified."
+                    summary=translate(
+                        "bot.access.guestpass.invite_failed_summary",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
+                    ),
+                    user_facing=translate(
+                        "bot.access.guestpass.invite_failed",
+                        locale=reply_locale,
+                        fallback_locale=fallback_locale,
                     ),
                 )
             if not result.ok:
@@ -642,11 +1069,18 @@ class AccessService:
                     "duration_seconds": seconds,
                 },
             )
-            summary = f"Guest pass invite sent to {target.username}"
-            user_facing = (
-                f"Guest pass invite sent to {target.username}. The "
-                f"{format_duration(duration)} guest pass clock starts when the invite "
-                "is redeemed."
+            summary = translate(
+                "bot.access.guestpass.invite_sent_summary",
+                locale=reply_locale,
+                fallback_locale=fallback_locale,
+                username=target.username,
+            )
+            user_facing = translate(
+                "bot.access.guestpass.invite_sent",
+                locale=reply_locale,
+                fallback_locale=fallback_locale,
+                username=target.username,
+                duration=format_duration(duration, locale=reply_locale),
             )
             return OperationResult(ok=True, summary=summary, user_facing=user_facing)
 
@@ -672,19 +1106,50 @@ class AccessService:
                 await self.wizarr.update_user_expiry(wizarr_user_id, expires_at)
             except Exception as exc:
                 log.warning("guestpass: Wizarr update-expiry failed for %s: %s", uid, exc)
-        dm_text = (
-            f"Hi {target.display_name or target.username}! Your guest pass gives you "
-            f"access until {expires_at}."
-        )
+        target_locale = await user_locale(self.repo, self.settings, uid)
+        greeting = target.display_name or target.username
         if reason:
-            dm_text += f" Reason: {reason}"
+            dm_text = translate(
+                "bot.access.dm.guestpass_active_reason",
+                locale=target_locale,
+                fallback_locale=fallback_locale,
+                greeting=greeting,
+                expires_at=expires_at,
+                reason=reason,
+            )
+        else:
+            dm_text = translate(
+                "bot.access.dm.guestpass_active",
+                locale=target_locale,
+                fallback_locale=fallback_locale,
+                greeting=greeting,
+                expires_at=expires_at,
+            )
         await self._send_dm(uid, dm_text)
-        admin_text = (
-            f"🎟️ Guest pass for <@{uid}> (`{target.username}`) set until {expires_at} "
-            f"({format_duration(duration)}, action: {action})"
-        )
+        admin_duration = format_duration(duration, locale=admin_locale)
         if reason:
-            admin_text += f": {reason}"
+            admin_text = translate(
+                "bot.access.admin.guestpass_reason",
+                locale=admin_locale,
+                fallback_locale=fallback_locale,
+                uid=uid,
+                username=target.username,
+                expires_at=expires_at,
+                duration=admin_duration,
+                action=action,
+                reason=reason,
+            )
+        else:
+            admin_text = translate(
+                "bot.access.admin.guestpass",
+                locale=admin_locale,
+                fallback_locale=fallback_locale,
+                uid=uid,
+                username=target.username,
+                expires_at=expires_at,
+                duration=admin_duration,
+                action=action,
+            )
         await self._notify_admin(admin_text)
         await self.webhooks.emit(
             "user.guestpass.granted",
@@ -695,29 +1160,72 @@ class AccessService:
                 "action": action,
             },
         )
-        summary = f"Guest pass granted to {target.username} until {expires_at}"
+        summary = translate(
+            "bot.access.guestpass.granted_summary",
+            locale=reply_locale,
+            fallback_locale=fallback_locale,
+            username=target.username,
+            until=expires_at,
+        )
         return OperationResult(ok=True, summary=summary, user_facing=summary)
 
     # ---- /unblock ----
 
-    async def unblock(self, target: TargetUser, *, actor: str = "") -> OperationResult:
+    async def unblock(
+        self,
+        target: TargetUser,
+        *,
+        actor: str = "",
+        locale: str | None = None,
+    ) -> OperationResult:
+        reply_locale = locale or self.settings.discord_locale
+        admin_locale = self.settings.discord_locale
+        fallback_locale = self.settings.discord_locale
         uid = str(target.discord_id)
         removed = await self.repo.remove_blocklist(uid)
         if not removed:
             return OperationResult(
                 ok=True,
-                summary="Not blocklisted",
-                user_facing="User was not blocklisted.",
+                summary=translate(
+                    "bot.access.unblock.not_blocklisted_summary",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
+                user_facing=translate(
+                    "bot.access.unblock.not_blocklisted",
+                    locale=reply_locale,
+                    fallback_locale=fallback_locale,
+                ),
             )
         await self.webhooks.emit(
             "user.unblocked",
             {"discord": self._discord_data(target), "reason": "", "by": actor},
         )
-        await self._notify_admin(f"🔓 Unblocked <@{uid}> (`{target.username}`) by {actor}")
+        await self._notify_admin(
+            translate(
+                "bot.access.admin.unblocked",
+                locale=admin_locale,
+                fallback_locale=fallback_locale,
+                uid=uid,
+                username=target.username,
+                actor=actor,
+            )
+        )
+        summary = translate(
+            "bot.access.unblock.summary",
+            locale=reply_locale,
+            fallback_locale=fallback_locale,
+            username=target.username,
+        )
         return OperationResult(
             ok=True,
-            summary=f"Unblocked {target.username}",
-            user_facing=f"Unblocked {target.username} (media accounts are not restored).",
+            summary=summary,
+            user_facing=translate(
+                "bot.access.unblock.done",
+                locale=reply_locale,
+                fallback_locale=fallback_locale,
+                username=target.username,
+            ),
         )
 
     # ---- reconciliation & maintenance ----
@@ -741,7 +1249,13 @@ class AccessService:
             if exc.status == 403:
                 log.warning("reconcile: Jellyfin denied policy access for %s: %s", uid, exc)
                 await self._notify_admin(
-                    f"⚠️ Could not check Jellyfin access state for <@{uid}>: {exc}"
+                    translate(
+                        "bot.access.admin.reconcile_check_failed",
+                        locale=self.settings.discord_locale,
+                        fallback_locale=self.settings.discord_locale,
+                        uid=uid,
+                        error=exc,
+                    )
                 )
                 return
             log.warning("reconcile: Jellyfin policy read failed for %s: %s", uid, exc)
@@ -760,7 +1274,15 @@ class AccessService:
                 return
             if exc.status == 403:
                 log.warning("reconcile: Jellyfin denied policy update for %s: %s", uid, exc)
-                await self._notify_admin(f"⚠️ Could not update Jellyfin access for <@{uid}>: {exc}")
+                await self._notify_admin(
+                    translate(
+                        "bot.access.admin.reconcile_update_failed",
+                        locale=self.settings.discord_locale,
+                        fallback_locale=self.settings.discord_locale,
+                        uid=uid,
+                        error=exc,
+                    )
+                )
                 return
             log.warning("reconcile: Jellyfin policy update failed for %s: %s", uid, exc)
         except Exception as exc:
@@ -781,9 +1303,24 @@ class AccessService:
                 continue
             user = await self.repo.get_user(uid)
             await self.reconcile_access(uid)
-            if user is not None and user.get("status") != "kicked":
-                await self._send_dm(uid, "Your media server access has been restored.")
-            await self._notify_admin(f"▶️ Suspension ended for <@{uid}>")
+            if user is None or user.get("status") != "kicked":
+                target_locale = await user_locale(self.repo, self.settings, uid)
+                await self._send_dm(
+                    uid,
+                    translate(
+                        "bot.access.dm.restored",
+                        locale=target_locale,
+                        fallback_locale=self.settings.discord_locale,
+                    ),
+                )
+            await self._notify_admin(
+                translate(
+                    "bot.access.admin.suspension_ended",
+                    locale=self.settings.discord_locale,
+                    fallback_locale=self.settings.discord_locale,
+                    uid=uid,
+                )
+            )
             await self.webhooks.emit(
                 "user.unsuspended",
                 {
@@ -808,13 +1345,25 @@ class AccessService:
                 continue
             action = str(gp.get("action") or "disable")
             user = await self.repo.get_user(uid)
+            target_locale = await user_locale(self.repo, self.settings, uid)
+            admin_locale = self.settings.discord_locale
+            fallback_locale = self.settings.discord_locale
             jf_id = gp.get("jellyfin_user_id") or (user or {}).get("jellyfin_user_id")
             jf_id_str = str(jf_id) if jf_id is not None else None
             discord = _discord_from_row(uid, user)
             if action == "disable":
                 await self.reconcile_access(uid)
-                dm_text = "Your guest pass has expired. Your media server access has been disabled."
-                notice = f"⌛ Guest pass expired for <@{uid}> (access disabled)"
+                dm_text = translate(
+                    "bot.access.dm.guestpass_expired_disabled",
+                    locale=target_locale,
+                    fallback_locale=fallback_locale,
+                )
+                notice = translate(
+                    "bot.access.admin.guestpass_expired_disabled",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                    uid=uid,
+                )
             else:
                 if jf_id_str:
                     try:
@@ -870,10 +1419,17 @@ class AccessService:
                     seerr_user_id=None,
                 )
                 await self.repo.mark_invitations_deleted(uid)
-                dm_text = (
-                    "Your guest pass has expired and your media server account has been removed."
+                dm_text = translate(
+                    "bot.access.dm.guestpass_expired_removed",
+                    locale=target_locale,
+                    fallback_locale=fallback_locale,
                 )
-                notice = f"⌛ Guest pass expired for <@{uid}> (accounts deleted)"
+                notice = translate(
+                    "bot.access.admin.guestpass_expired_deleted",
+                    locale=admin_locale,
+                    fallback_locale=fallback_locale,
+                    uid=uid,
+                )
             await self._send_dm(uid, dm_text)
             await self._notify_admin(notice)
             await self.webhooks.emit(

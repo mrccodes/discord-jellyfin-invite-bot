@@ -181,6 +181,8 @@ export interface DocIndexEntry {
   slug: string;
   title: string;
   section?: string;
+  lang?: string;
+  base?: string;
 }
 
 export interface DocContent {
